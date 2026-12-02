@@ -29,7 +29,7 @@
 
 ## Testing
 
-`npm run check`, `npm test` (128 tests, including lock win/loss on 3- and 2-point games, push, non-lock and legacy weeks, negative standings and stats, every lock-endpoint rule, upset rejection, money games in lock weeks) and `npm run build` pass. Not tested against the live site or a real Supabase database.
+`npm run check`, `npm test` (143 tests, including lock win/loss on 3- and 2-point games, push, non-lock and legacy weeks, negative standings and stats, every lock-endpoint rule, upset rejection, money games in lock weeks) and `npm run build` pass. Not tested against the live site or a real Supabase database.
 
 ## Addendum — player props and the week prop lock time
 
@@ -45,6 +45,12 @@
 | `PATCH /api/admin/weeks/:id` | `requireAdmin` | Adds `propLockTime`: parseable date string or null | Admin limits | n/a |
 
 Findings: (1) All props lock together at one time, so a member can't wait to pick a prop whose game is later with information from earlier games; the time can't be later than the pick deadline. (2) Other members' prop picks are only returned by the grid after the props lock. (3) Props are a separate table, so the Lock of the Week endpoint (which only accepts game ids on the slate) can't reach them and their points are never doubled. (4) Grading is admin-only, idempotent, and never run by auto-grade. (5) Prop text renders as React text; no new browser storage. (6) Run `supabase_migration_props.sql` before publishing; without it the dashboard and admin week page would error on the missing tables.
+
+## Addendum — per-game point values and admin pick type
+
+**Changed route:** `PATCH /api/admin/games/:id` (still `requireAdmin`, Zod-validated, admin rate limits). New optional fields: `pointValue` (integer 1-10 or null; anything else is a 400) and `pickType` (`"SU"` or `"ATS"`). The database also enforces `point_value` between 1 and 10 (check constraint), so a bad value can't be stored even if the route were bypassed. No new endpoints. Member-facing responses only gain `pointValue` on games, which members already see.
+
+Findings: (1) Only admins can change a game's points or type; members can't influence scoring. (2) An explicit `pickType` is honored; otherwise a spread edit recomputes it, except an ATS game with a point value stays ATS, so a hand-set ATS slate isn't flipped by a later line edit or ESPN refresh. (3) Values or types changed after grading don't alter stored points until the next grade run, which recomputes every final game, so admins should avoid editing graded games. (4) `script/seed-week14-games.sql` is a hand-run script of fixed updates (no user input, no secrets). (5) Run `supabase_migration_point_value.sql` before publishing; the column is read with `select *`, so before it exists the app simply treats games as the old rule, but saving a point value would fail.
 
 ## Conclusion
 

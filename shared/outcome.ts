@@ -81,10 +81,10 @@ export function upsetPickPoints(spread: number): number {
 
 /**
  * Base points a correct pick on this game is worth: the game's own point
- * value when it has one, else 2 for a money game and 1 otherwise.
+ * value when an admin set one, else (legacy) 2 for a money game and 1 otherwise.
  */
 export function gamePointValue(game: { isMoneyGame: boolean; pointValue?: number | null }): number {
-  if (game.pointValue != null && game.pointValue > 0) return game.pointValue;
+  if (game.pointValue != null) return game.pointValue;
   return game.isMoneyGame ? 2 : 1;
 }
 

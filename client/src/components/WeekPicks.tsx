@@ -52,7 +52,7 @@ export function WeekPicks({ weekId, weekLabel, userId, memberName, isYou }: { we
                   <div className="truncate text-xs text-muted-foreground">
                     {teamLabel(g.awayTeam, g.awayRank)} @ {teamLabel(g.homeTeam, g.homeRank)}
                     {finalScore(g) && ` · ${finalScore(g)}`}
-                    {g.isMoneyGame && " · money game"}
+                    {g.pointValue != null ? ` · ${g.pointValue} pt${g.pointValue === 1 ? "" : "s"}` : g.isMoneyGame && " · money game"}
                     {lockWeek && p?.isLock && (
                       <span className="ml-1 inline-flex items-center gap-0.5 font-medium text-amber-600 dark:text-amber-400" data-testid={`text-week-pick-lock-${g.id}`}>
                         · <Lock className="h-3 w-3" aria-hidden /> Lock

@@ -5,6 +5,7 @@ import { storage } from "./storage";
 import { hashPassword, verifyPassword, generateToken, generateTempPassword, requireAuth, requireAdmin, toPublicUser, setAuthCookie, clearAuthCookie } from "./auth";
 import {
   computePickType,
+  pickTypeAfterSpreadChange,
   gradeCompletedGames,
   gradeProp,
   ensureMoneyGamesAssigned,
@@ -1135,11 +1136,24 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       favoriteTeam: z.string().optional(),
       kickoff: z.string().optional(),
       broadcast: z.string().nullable().optional(),
+      // Base points for a correct pick (1-10); null goes back to the default.
+      pointValue: z.number().int().min(1).max(10).nullable().optional(),
+      // Explicit SU/ATS. Wins over anything derived from the spread.
+      pickType: z.enum(["SU", "ATS"]).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid fields" });
     const fields: Record<string, unknown> = { ...parsed.data };
-    if (parsed.data.spread != null) fields.pickType = computePickType(parsed.data.spread);
+    if (parsed.data.pickType === undefined && parsed.data.spread != null) {
+      // Only the spread changed: recompute, except an ATS game with a point
+      // value keeps ATS (see pickTypeAfterSpreadChange).
+      const current = await storage.getGame(Number(req.params.id));
+      if (!current) return res.status(404).json({ message: "Game not found" });
+      fields.pickType = pickTypeAfterSpreadChange(
+        { pickType: current.pickType, pointValue: parsed.data.pointValue !== undefined ? parsed.data.pointValue : current.pointValue },
+        parsed.data.spread,
+      );
+    }
     const updated = await storage.updateGame(Number(req.params.id), fields);
     if (!updated) return res.status(404).json({ message: "Game not found" });
     res.json({ game: updated });

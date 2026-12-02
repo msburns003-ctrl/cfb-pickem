@@ -93,10 +93,9 @@ export interface Game {
   winner: string | null;
   atsResult: AtsResult | null;
   isMoneyGame: boolean;
-  // Per-game base points. Not stored yet (the per-game point values feature
-  // hasn't landed); `gamePointValue` in shared/outcome.ts falls back to the
-  // money-game rule (2, else 1) when this is absent.
-  pointValue?: number | null;
+  // Per-game base points (1-10), set by an admin. Null = the legacy rule: 2 for
+  // a money game, else 1 (`gamePointValue` in shared/outcome.ts).
+  pointValue: number | null;
 }
 
 export const insertGameSchema = z.object({
@@ -119,6 +118,7 @@ export const insertGameSchema = z.object({
   winner: z.string().nullable().optional(),
   atsResult: z.enum(["favorite", "underdog", "push"]).nullable().optional(),
   isMoneyGame: z.boolean().optional(),
+  pointValue: z.number().int().min(1).max(10).nullable().optional(),
 });
 export type InsertGame = z.infer<typeof insertGameSchema>;
 

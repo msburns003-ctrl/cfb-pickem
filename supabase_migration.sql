@@ -53,7 +53,8 @@ create table if not exists games (
   home_score integer,
   winner text,
   ats_result text check (ats_result in ('favorite','underdog','push')),
-  is_money_game boolean not null default false
+  is_money_game boolean not null default false,
+  point_value integer check (point_value is null or point_value between 1 and 10)
 );
 
 create table if not exists picks (
@@ -115,6 +116,14 @@ alter table weeks add column if not exists upset_pick_enabled boolean not null d
 alter table weeks add column if not exists lock_of_week_enabled boolean not null default false;
 alter table picks add column if not exists is_lock boolean not null default false;
 alter table weeks add column if not exists prop_lock_time text;
+-- Per-game point values (null = legacy: 2 for a money game, else 1).
+-- Also in supabase_migration_point_value.sql (standalone).
+alter table games add column if not exists point_value integer;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'games_point_value_check') then
+    alter table games add constraint games_point_value_check check (point_value is null or point_value between 1 and 10);
+  end if;
+end $$;
 -- Player props: see also supabase_migration_props.sql (standalone, same SQL).
 
 -- RLS is intentionally not disabled here. See supabase_rls_lockdown.sql.

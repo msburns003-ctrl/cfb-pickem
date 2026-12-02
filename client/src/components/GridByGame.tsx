@@ -140,7 +140,12 @@ function GameBlock({
           {formatEastern(game.kickoff, { weekday: "short", hour: "numeric", minute: "2-digit" })} ·{" "}
           {game.pickType === "ATS" ? "Against the spread" : "Straight up"}
         </span>
-        {game.isMoneyGame && (
+        {game.pointValue != null && (
+          <Badge variant="outline" className="text-[10px]">
+            {game.pointValue} pt{game.pointValue === 1 ? "" : "s"}
+          </Badge>
+        )}
+        {game.isMoneyGame && game.pointValue == null && (
           <Badge className="gap-1 bg-accent text-[10px] text-accent-foreground">
             <Coins className="h-3 w-3" /> Money game
           </Badge>

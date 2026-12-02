@@ -214,7 +214,11 @@ export default function GridPage() {
                           <span title={`${g.awayTeam} @ ${g.homeTeam}`}>
                             {headerTeam(g.awayTeam, g.awayRank)} @ {headerTeam(g.homeTeam, g.homeRank)}
                           </span>
-                          {g.isMoneyGame && <Badge variant="outline" className="ml-1 text-accent">$</Badge>}
+                          {g.pointValue != null ? (
+                            <Badge variant="outline" className="ml-1">{g.pointValue} pt{g.pointValue === 1 ? "" : "s"}</Badge>
+                          ) : (
+                            g.isMoneyGame && <Badge variant="outline" className="ml-1 text-accent">$</Badge>
+                          )}
                         </div>
                         <div className="mt-0.5 text-[10px] font-normal text-muted-foreground/80">
                           {g.favoriteTeam === g.awayTeam ? "-" : "+"}

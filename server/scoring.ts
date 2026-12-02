@@ -32,6 +32,18 @@ export function computePickType(spread: number): "SU" | "ATS" {
 }
 
 /**
+ * Pick type after a game's spread changes (admin edit or ESPN line refresh).
+ * Normally recomputed from the spread, EXCEPT a game that has an explicit point
+ * value and is already ATS keeps ATS: those games are set up by hand (e.g. a
+ * week where every game is against the spread), and a small spread must not
+ * silently flip them back to straight up.
+ */
+export function pickTypeAfterSpreadChange(game: { pickType: "SU" | "ATS"; pointValue?: number | null }, newSpread: number): "SU" | "ATS" {
+  if (game.pointValue != null && game.pickType === "ATS") return "ATS";
+  return computePickType(newSpread);
+}
+
+/**
  * Determines the winner and ATS result of a finished game.
  */
 export function gradeGameOutcome(game: Game) {
@@ -46,6 +58,8 @@ export function gradeGameOutcome(game: Game) {
  * absolute difference between the two side pick-counts) and flags them as
  * money games worth 2x points. Reads whatever picks have been submitted at
  * the time it's called, so it must only run once picks are locked in.
+ * Games with an explicit point value are never candidates (and are cleared if
+ * they were flagged): their points come only from that value.
  */
 export async function assignMoneyGames(weekId: number): Promise<void> {
   const week = await storage.getWeek(weekId);
@@ -63,7 +77,8 @@ export async function assignMoneyGames(weekId: number): Promise<void> {
     splitDiff.set(game.id, Math.abs(teamACount - teamBCount));
   }
   const moneyGameIds = new Set(
-    [...selectedGames]
+    selectedGames
+      .filter((g) => g.pointValue == null)
       // Ties go to the earlier-imported game (sortOrder), as before games were
       // listed by kickoff, so list order never changes which game is chosen.
       .sort((a, b) => (splitDiff.get(a.id) ?? 0) - (splitDiff.get(b.id) ?? 0) || a.sortOrder - b.sortOrder)

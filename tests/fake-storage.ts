@@ -59,7 +59,7 @@ export const fake = {
       .map((g) => ({ ...g })),
   createGames: async (games: Partial<Game>[]) =>
     games.map((g) => {
-      const created = { id: nextId++, awayScore: null, homeScore: null, winner: null, atsResult: null, isMoneyGame: false, ...g } as Game;
+      const created = { id: nextId++, awayScore: null, homeScore: null, winner: null, atsResult: null, isMoneyGame: false, pointValue: null, ...g } as Game;
       db.games.push(created);
       return created;
     }),
@@ -208,6 +208,7 @@ export function game(fields: Partial<Game> & { id: number; weekId: number; awayT
     winner: null,
     atsResult: null,
     isMoneyGame: false,
+    pointValue: null,
     ...fields,
   };
   db.games.push(g);

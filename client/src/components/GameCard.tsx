@@ -123,7 +123,12 @@ export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff,
               <Lock className="h-3 w-3" /> Lock of the Week
             </Badge>
           )}
-          {game.isMoneyGame && (
+          {game.pointValue != null && (
+            <Badge variant="outline" className="text-[10px]" data-testid={`badge-points-${game.id}`}>
+              {game.pointValue} pt{game.pointValue === 1 ? "" : "s"}
+            </Badge>
+          )}
+          {game.isMoneyGame && game.pointValue == null && (
             <Badge className="gap-1 bg-accent text-accent-foreground text-[10px]" data-testid={`badge-money-${game.id}`}>
               <Coins className="h-3 w-3" /> Money game · 2pts
             </Badge>

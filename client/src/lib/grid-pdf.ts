@@ -136,7 +136,7 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
   const tail = (...cells: (string | number)[]) => (showUpset ? cells : []);
 
   const head: (string | number)[][] = [
-    [...blankFixed, ...games.map((g) => (g.isMoneyGame ? "MONEY GAME" : "")), ...tail("", "")],
+    [...blankFixed, ...games.map((g) => (g.pointValue != null ? `${g.pointValue} PTS` : g.isMoneyGame ? "MONEY GAME" : "")), ...tail("", "")],
     [
       "#",
       "Member",
@@ -262,6 +262,7 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
 
       if (hookData.row.section === "head") {
         if (hookData.row.index === HEAD_MONEY_ROW) {
+          // Money games keep the bright banner; explicit point values get a plain label.
           const isMoney = isGameCol && typeof hookData.cell.raw === "string" && hookData.cell.raw === "MONEY GAME";
           hookData.cell.styles.fillColor = isMoney ? COLOR.moneyGame : [255, 255, 255];
           hookData.cell.styles.textColor = COLOR.heading;

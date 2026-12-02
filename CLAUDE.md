@@ -76,6 +76,8 @@ script/seed.ts          one-time admin seed (generates a random temp password)
 supabase_migration.sql  database schema
 supabase_migration_props.sql  standalone, idempotent migration for player props (run before publishing)
 script/seed-week14-props.sql  Week 14 prop lines (hand-run, not run by the app)
+supabase_migration_point_value.sql  standalone, idempotent migration for games.point_value
+script/seed-week14-games.sql  Week 14 game setup: ATS, point values, week settings (hand-run)
 supabase_rls_lockdown.sql  enable RLS and revoke anon access; run by hand only after the secret key is deployed
 add_members.py          bulk member add (prompts for admin credentials)
 security_review_*.md    past security reviews
@@ -91,6 +93,7 @@ League rules (already decided, do not change without the commissioner's approval
 
 - A game is picked **against the spread (ATS)** when `abs(spread) > 5.5`, otherwise **straight up (SU)**. See `ATS_THRESHOLD` in `server/scoring.ts`.
 - **Money games** are worth 2 points. How many there are each week (`moneyGameCount`) varies by week.
+- **Per-game point values**: `games.point_value` (1-10, nullable) is what a correct pick on that game earns (`gamePointValue` in `shared/outcome.ts`: the value if set, else 2 for a money game, else 1). Games with a value are never money games (`assignMoneyGames` skips them). An admin can set the value and `pickType` (SU/ATS) per game; an explicit `pickType` is respected, and a spread-only edit or ESPN refresh recomputes the type except that an ATS game with a point value stays ATS (`pickTypeAfterSpreadChange`). Never compute points with `isMoneyGame ? 2 : 1` directly.
 - **One upset pick per member per week**, scored by `upsetPickPoints(spread)`: spread ≥ 15 → 3 pts, ≥ 7.5 → 2 pts, ≥ 0.5 → 1 pt.
 - **Tied members share the same rank** in standings (no tiebreaker). A tie for a weekly win shows as a PUSH.
 - Games are auto-populated each week from ESPN (FBS games with betting lines, `server/schedule.ts`): when the latest week is fully graded, the background job creates the next week in `setup` and imports its games; admins can also click **Import from ESPN** on a week. The admin chooses the slate by toggling `isSelected` and opens the week. Lines are only refreshed on games nobody has picked yet.
