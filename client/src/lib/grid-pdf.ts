@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
-import type { Game, Week } from "@shared/schema";
+import type { Game, Prop, Week } from "@shared/schema";
 
 // Mirrors the shape returned by GET /api/weeks/:id/grid — see server/routes.ts
 // computeGrid() and client/src/pages/grid.tsx for the source of truth.
@@ -10,6 +10,8 @@ export interface GridRow {
   weekPoints: number;
   totalPoints: number;
   picks: Record<number, { selectedTeam: string; isCorrect: boolean | null; pointsEarned?: number | null; isLock?: boolean }>;
+  // Player prop picks, present only once every prop has locked.
+  propPicks?: Record<number, { selection: string; isCorrect: boolean | null; pointsEarned: number | null }>;
   upsetPick: {
     underdogTeam: string;
     favoriteTeam: string;
@@ -34,6 +36,7 @@ export interface GridResponse {
   grid: GridRow[];
   consensus: Record<number, ConsensusEntry>;
   upsetGames: Game[];
+  props?: Prop[]; // empty until the props lock
 }
 
 type RGB = [number, number, number];

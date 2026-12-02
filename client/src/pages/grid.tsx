@@ -238,6 +238,15 @@ export default function GridPage() {
                         })()}
                       </th>
                     ))}
+                    {(data.props ?? []).map((pr) => (
+                      <th key={`prop-${pr.id}`} className="px-3 py-2 text-center font-medium whitespace-nowrap" data-testid={`th-prop-${pr.id}`}>
+                        <div>{pr.playerName}</div>
+                        <div className="mt-0.5 text-[10px] font-normal text-muted-foreground/80">
+                          {pr.statLabel} · {pr.line}
+                          {pr.result !== "pending" && ` · actual ${pr.actualValue}`}
+                        </div>
+                      </th>
+                    ))}
                     {upsetWeek && (
                       <th className="px-3 py-2 text-center font-medium whitespace-nowrap">
                         <span className="inline-flex items-center gap-1">
@@ -285,6 +294,9 @@ export default function GridPage() {
                         </td>
                       );
                     })}
+                    {(data.props ?? []).map((pr) => (
+                      <td key={`prop-${pr.id}`} className="px-3 py-2" />
+                    ))}
                     {upsetWeek && <td className="px-3 py-2" />}
                   </tr>
                 </tfoot>
@@ -340,6 +352,24 @@ export default function GridPage() {
                             {lockWeek && pick?.isLock && (
                               <Lock className="ml-1 inline h-3 w-3 align-middle text-amber-600 dark:text-amber-400" aria-label="Lock of the Week" />
                             )}
+                          </td>
+                        );
+                      })}
+                      {(data.props ?? []).map((pr) => {
+                        const pp = row.propPicks?.[pr.id];
+                        return (
+                          <td
+                            key={`prop-${pr.id}`}
+                            className={cn(
+                              "px-3 py-2 text-center whitespace-nowrap capitalize",
+                              !pp && "text-muted-foreground",
+                              pr.result === "push" && pp && "text-muted-foreground",
+                              pr.result !== "push" && pp?.isCorrect === true && "font-medium text-green-600 dark:text-green-400",
+                              pr.result !== "push" && pp?.isCorrect === false && "text-destructive/80",
+                            )}
+                            data-testid={`text-grid-prop-${pr.id}-${row.userId}`}
+                          >
+                            {pp ? pp.selection : "—"}
                           </td>
                         );
                       })}

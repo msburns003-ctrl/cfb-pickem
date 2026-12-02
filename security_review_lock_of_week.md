@@ -29,8 +29,23 @@
 
 ## Testing
 
-`npm run check`, `npm test` (110 tests, including lock win/loss on 3- and 2-point games, push, non-lock and legacy weeks, negative standings and stats, every lock-endpoint rule, upset rejection, money games in lock weeks) and `npm run build` pass. Not tested against the live site or a real Supabase database.
+`npm run check`, `npm test` (128 tests, including lock win/loss on 3- and 2-point games, push, non-lock and legacy weeks, negative standings and stats, every lock-endpoint rule, upset rejection, money games in lock weeks) and `npm run build` pass. Not tested against the live site or a real Supabase database.
+
+## Addendum — player props and the week prop lock time
+
+**New tables:** `props` and `prop_picks` (plain foreign keys, no cascades), RLS enabled in `supabase_migration_props.sql` and `supabase_rls_lockdown.sql` the same way as every other league table (no policies, anon/authenticated revoked). New column `weeks.prop_lock_time`.
+
+| Route | Auth | Validation | Rate limiting | Ownership / rules |
+|---|---|---|---|---|
+| `POST /api/props/:id/pick` | `requireAuth` | Zod `selection` is `over` or `under`; prop must exist | Per-member limits in `requireAuth` | Writes only for the session's own user id. Rejected (403) unless the week is `open` and now is before the effective prop lock time (never after the pick deadline) |
+| `POST /api/admin/weeks/:id/props` | `requireAdmin` | Zod `insertPropSchema` (trimmed, bounded strings, finite line, integer points 1-20); the optional game must belong to the same week | Admin limits | n/a |
+| `PATCH /api/admin/props/:id` | `requireAdmin` | Partial of the same schema; regrades if the prop already has a result | Admin limits | n/a |
+| `DELETE /api/admin/props/:id` | `requireAdmin` | Refused (409) when any member has picked it | Admin limits | n/a |
+| `POST /api/admin/props/:id/result` | `requireAdmin` | Zod: finite number, or null to clear | Admin limits | Sets result and recomputes every pick |
+| `PATCH /api/admin/weeks/:id` | `requireAdmin` | Adds `propLockTime`: parseable date string or null | Admin limits | n/a |
+
+Findings: (1) All props lock together at one time, so a member can't wait to pick a prop whose game is later with information from earlier games; the time can't be later than the pick deadline. (2) Other members' prop picks are only returned by the grid after the props lock. (3) Props are a separate table, so the Lock of the Week endpoint (which only accepts game ids on the slate) can't reach them and their points are never doubled. (4) Grading is admin-only, idempotent, and never run by auto-grade. (5) Prop text renders as React text; no new browser storage. (6) Run `supabase_migration_props.sql` before publishing; without it the dashboard and admin week page would error on the missing tables.
 
 ## Conclusion
 
-Small, authenticated, per-member endpoints that follow the existing pick and upset-pick patterns; no change to earlier weeks' behavior. **Cleared to publish after the migration is run.**
+Small, authenticated, per-member endpoints that follow the existing pick and upset-pick patterns; no change to earlier weeks' behavior. **Cleared to publish after both migrations are run (`supabase_migration.sql` additions, or the standalone `supabase_migration_props.sql`).**

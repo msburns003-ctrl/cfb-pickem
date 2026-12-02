@@ -38,6 +38,8 @@ alter table public.weeks enable row level security;
 alter table public.games enable row level security;
 alter table public.picks enable row level security;
 alter table public.upset_picks enable row level security;
+alter table public.props enable row level security;
+alter table public.prop_picks enable row level security;
 alter table public.cristo_ball_entries enable row level security;
 alter table public.cristo_ball_results enable row level security;
 
@@ -68,6 +70,8 @@ revoke all privileges on table
   public.games,
   public.picks,
   public.upset_picks,
+  public.props,
+  public.prop_picks,
   public.cristo_ball_entries,
   public.cristo_ball_results
 from anon, authenticated;
@@ -78,6 +82,8 @@ revoke all privileges on sequence
   public.games_id_seq,
   public.picks_id_seq,
   public.upset_picks_id_seq,
+  public.props_id_seq,
+  public.prop_picks_id_seq,
   public.cristo_ball_entries_id_seq,
   public.cristo_ball_results_id_seq
 from anon, authenticated;

@@ -260,6 +260,55 @@ function UpsetBlock({ data, liveScores, currentUserId }: { data: GridResponse; l
   );
 }
 
+function PropsBlock({ data, currentUserId }: { data: GridResponse; currentUserId: number | undefined }) {
+  const props = data.props ?? [];
+  if (props.length === 0) return null;
+  return (
+    <div className="rounded-lg border border-card-border bg-card p-3" data-testid="card-grid-props">
+      <h2 className="mb-2 text-sm font-semibold">Player props</h2>
+      <div className="flex flex-col gap-2.5">
+        {props.map((pr) => (
+          <div key={pr.id}>
+            <div className="mb-1 text-xs text-muted-foreground">
+              <span className="font-semibold text-foreground">{pr.playerName}</span> · {pr.statLabel} {pr.line}
+              {pr.result !== "pending" && ` · actual ${pr.actualValue}`}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {(["over", "under"] as const).map((side) => (
+                <div key={side}>
+                  <div className="mb-1 text-xs font-medium capitalize">{side}</div>
+                  <div className="flex flex-wrap gap-1">
+                    {data.grid
+                      .filter((row) => row.propPicks?.[pr.id]?.selection === side)
+                      .map((row) => {
+                        const pp = row.propPicks![pr.id];
+                        const decided = pr.result !== "pending" && pr.result !== "push";
+                        return (
+                          <span
+                            key={row.userId}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs",
+                              decided && pp.isCorrect && "border-green-600/30 bg-green-600/10 text-green-700 dark:text-green-400",
+                              decided && pp.isCorrect === false && "border-destructive/30 bg-destructive/10 text-destructive",
+                              row.userId === currentUserId && "font-semibold ring-1 ring-primary",
+                            )}
+                          >
+                            {row.name}
+                            {row.userId === currentUserId && " (you)"}
+                          </span>
+                        );
+                      })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // Phone layout for the picks grid: one card per game listing who picked
 // each side, plus the week's points and upset picks.
 export function GridByGame({
@@ -293,6 +342,7 @@ export function GridByGame({
           teamInfo={teamInfo}
         />
       ))}
+      <PropsBlock data={data} currentUserId={currentUserId} />
       {data.week.upsetPickEnabled !== false && <UpsetBlock data={data} liveScores={liveScores} currentUserId={currentUserId} />}
       {hasUnofficial && (
         <p className="text-xs text-muted-foreground">

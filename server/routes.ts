@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword, generateToken, generateTempPassword, requ
 import {
   computePickType,
   gradeCompletedGames,
+  gradeProp,
   ensureMoneyGamesAssigned,
   upsetPickPoints,
   computeStandings,
@@ -16,7 +17,8 @@ import {
   gradeCristoBallEntry,
   cristoBallProgress,
 } from "./scoring";
-import { insertWeekSchema, type InsertWeek, type Week, insertCristoBallEntrySchema, insertCristoBallResultsSchema, insertCristoBallLockDeadlineSchema } from "@shared/schema";
+import { propLockMs, propsClosed } from "@shared/outcome";
+import { insertPropSchema, insertWeekSchema, type InsertWeek, type Week, insertCristoBallEntrySchema, insertCristoBallResultsSchema, insertCristoBallLockDeadlineSchema } from "@shared/schema";
 import { checkGamesForWeek, getLiveScoresForWeek } from "./scores";
 import { autoGradeEnabled, getAutoGradeStatus } from "./auto-grade";
 import { importEspnGamesForWeek } from "./schedule";
@@ -162,6 +164,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
       const myPicks = await storage.listPicksByUser(userId, weekId);
       const myUpsetPick = await storage.getUpsetPick(weekId, userId);
+      // Player props (none in earlier weeks): all lock together at one time.
+      const props = await storage.listPropsByWeek(weekId);
+      const propIds = new Set(props.map((p) => p.id));
+      const myPropPicks = props.length === 0 ? [] : (await storage.listPropPicksByWeek(weekId)).filter((pp) => pp.userId === userId && propIds.has(pp.propId));
 
       const now = Date.now();
       const deadlinePassed = now >= new Date(lockedWeek.pickDeadline).getTime();
@@ -172,6 +178,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         availableForUpset,
         myPicks,
         myUpsetPick: myUpsetPick ?? null,
+        props,
+        myPropPicks,
+        propLockTime: new Date(propLockMs(lockedWeek, selectedGames)).toISOString(),
         deadlinePassed,
         locked: lockedWeek.status !== "open" || deadlinePassed,
       };
@@ -333,6 +342,39 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     invalidate(`dashboard:v1:${req.user!.id}:${weekId}`);
     invalidate(keys.grid(weekId));
     res.json({ upsetPick, potentialPoints: upsetPickPoints(game.spread) });
+  });
+
+  // ---------------- PLAYER PROPS ----------------
+  // Over/under picks on a player's stat line. Every prop in a week closes
+  // together at the week's prop lock time (see propLockMs): never at each
+  // prop's own game kickoff. Changeable until then, only while the week is
+  // open. Props are separate from game picks, so they can never be a Lock of
+  // the Week and never have their points doubled. Auth, per-member rate
+  // limits and ownership (the pick is always written for the session's own
+  // user) come from requireAuth.
+  app.post("/api/props/:id/pick", requireAuth, async (req, res) => {
+    const propId = Number(req.params.id);
+    const parsed = z.object({ selection: z.enum(["over", "under"]) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "selection must be over or under" });
+
+    const prop = Number.isInteger(propId) ? await storage.getProp(propId) : undefined;
+    if (!prop) return res.status(404).json({ message: "Prop not found" });
+    const week = await storage.getWeek(prop.weekId);
+    if (!week) return res.status(404).json({ message: "Week not found" });
+    const games = await storage.listGamesByWeek(week.id);
+    if (propsClosed(week, games, Date.now())) {
+      return res.status(403).json({ message: "Prop picks are locked for this week" });
+    }
+
+    const pick = await storage.upsertPropPick({
+      propId: prop.id,
+      userId: req.user!.id,
+      selection: parsed.data.selection,
+      submittedAt: new Date().toISOString(),
+    });
+    invalidate(`dashboard:v1:${req.user!.id}:${week.id}`);
+    invalidate(keys.grid(week.id));
+    res.json({ propPick: pick });
   });
 
   // ---------------- LOCK OF THE WEEK ----------------
@@ -685,6 +727,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const selectedGames = allGames.filter((g) => g.isSelected);
     const weekPicks = await storage.listPicksByWeek(weekId);
     const weekUpsetPicks = await storage.listUpsetPicksByWeek(weekId);
+    const weekProps = await storage.listPropsByWeek(weekId);
+    const weekPropPicks = weekProps.length === 0 ? [] : await storage.listPropPicksByWeek(weekId);
+    // Others' prop picks stay hidden until every prop has locked.
+    const propsRevealed = !!week && propsClosed(week, selectedGames, Date.now());
     // Booted/bought-out members are excluded from the grid itself (and its
     // PDF export, which reads this same payload) but keep everything else
     // about them intact — standings, login, and their underlying picks rows
@@ -706,6 +752,11 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       for (const w of seasonWeeks) {
         const picks = w.id === weekId ? weekPicks : await storage.listPicksByWeek(w.id);
         const upsets = w.id === weekId ? weekUpsetPicks : await storage.listUpsetPicksByWeek(w.id);
+        const propPicks = w.id === weekId ? weekPropPicks : await storage.listPropPicksByWeek(w.id);
+        for (const pp of propPicks) {
+          if (pp.pointsEarned == null) continue;
+          totalPointsByUser.set(pp.userId, (totalPointsByUser.get(pp.userId) ?? 0) + pp.pointsEarned);
+        }
         for (const p of picks) {
           if (p.pointsEarned == null) continue;
           totalPointsByUser.set(p.userId, (totalPointsByUser.get(p.userId) ?? 0) + p.pointsEarned);
@@ -738,13 +789,20 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const picksPoints = weekPicks
         .filter((p) => p.userId === m.id)
         .reduce((sum, p) => sum + (p.pointsEarned ?? 0), 0);
-      const weekPoints = picksPoints + (upset?.pointsEarned ?? 0);
+      const myPropPicks = weekPropPicks.filter((pp) => pp.userId === m.id);
+      const propPicksPoints = myPropPicks.reduce((sum, pp) => sum + (pp.pointsEarned ?? 0), 0);
+      const weekPoints = picksPoints + (upset?.pointsEarned ?? 0) + propPicksPoints;
+      const propPicksOut: Record<number, { selection: string; isCorrect: boolean | null; pointsEarned: number | null }> = {};
+      if (propsRevealed) {
+        for (const pp of myPropPicks) propPicksOut[pp.propId] = { selection: pp.selection, isCorrect: pp.isCorrect, pointsEarned: pp.pointsEarned };
+      }
       return {
         userId: m.id,
         name: m.name,
         weekPoints,
         totalPoints: totalPointsByUser.get(m.id) ?? 0,
         picks: picksByGame,
+        propPicks: propPicksOut,
         upsetPick: upset
           ? {
               underdogTeam: upset.underdogTeam,
@@ -785,7 +843,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const upsetGameIds = new Set(weekUpsetPicks.map((u) => u.gameId));
     const upsetGames = allGames.filter((g) => upsetGameIds.has(g.id));
 
-    return { week, games: selectedGames, grid, consensus, upsetGames };
+    return { week, games: selectedGames, grid, consensus, upsetGames, props: propsRevealed ? weekProps : [] };
   }
 
   // ---------------- ADMIN: MEMBERS ----------------
@@ -860,6 +918,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       payoutPaid: z.boolean().optional(),
       upsetPickEnabled: z.boolean().optional(),
       lockOfWeekEnabled: z.boolean().optional(),
+      // ISO time all props lock together; null goes back to the earliest kickoff.
+      propLockTime: z.string().refine((s) => !Number.isNaN(Date.parse(s))).nullable().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid fields" });
@@ -891,7 +951,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
     const weekPicks = await storage.listPicksByWeek(weekId);
     const weekUpsetPicks = await storage.listUpsetPicksByWeek(weekId);
-    const pickCount = weekPicks.length + weekUpsetPicks.length;
+    const pickCount = weekPicks.length + weekUpsetPicks.length + (await storage.listPropPicksByWeek(weekId)).length;
 
     if (pickCount > 0 && req.query.force !== "true") {
       return res.status(409).json({
@@ -914,6 +974,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const weekPicks = await storage.listPicksByWeek(weekId);
     const weekUpsetPicks = await storage.listUpsetPicksByWeek(weekId);
     const members = await storage.listUsers();
+    const weekProps = await storage.listPropsByWeek(weekId);
+    const weekPropPicks = weekProps.length === 0 ? [] : await storage.listPropPicksByWeek(weekId);
 
     const pickProgress = members.map((m) => ({
       userId: m.id,
@@ -923,7 +985,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       hiddenFromGrid: m.hiddenFromGrid,
     }));
 
-    const hasGradedPoints = weekPicks.some((p) => p.pointsEarned != null) || weekUpsetPicks.some((u) => u.pointsEarned != null);
+    const hasGradedPoints =
+      weekPicks.some((p) => p.pointsEarned != null) ||
+      weekUpsetPicks.some((u) => u.pointsEarned != null) ||
+      weekPropPicks.some((pp) => pp.pointsEarned != null);
     let weeklyWinners: { userId: number; name: string; points: number }[] = [];
     if (hasGradedPoints) {
       const pointsByUser = new Map<number, number>();
@@ -933,6 +998,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       }
       for (const u of weekUpsetPicks) {
         pointsByUser.set(u.userId, (pointsByUser.get(u.userId) ?? 0) + u.pointsEarned);
+      }
+      for (const pp of weekPropPicks) {
+        if (pp.pointsEarned != null) pointsByUser.set(pp.userId, (pointsByUser.get(pp.userId) ?? 0) + pp.pointsEarned);
       }
       const maxPoints = Math.max(...Array.from(pointsByUser.values()));
       weeklyWinners = members
@@ -946,8 +1014,72 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       pickProgress,
       ATS_THRESHOLD,
       weeklyWinners,
+      props: weekProps.map((pr) => ({ ...pr, pickCount: weekPropPicks.filter((pp) => pp.propId === pr.id).length })),
+      propLockTime: new Date(propLockMs(week, allGames)).toISOString(),
       autoGrade: { enabled: autoGradeEnabled(), status: getAutoGradeStatus(weekId) },
     });
+  });
+
+  // ---------------- ADMIN: PLAYER PROPS ----------------
+  // A prop's game is display context only; it must belong to the same week.
+  async function gameInWeek(gameId: number | null | undefined, weekId: number) {
+    if (gameId == null) return true;
+    const game = await storage.getGame(gameId);
+    return !!game && game.weekId === weekId;
+  }
+
+  app.post("/api/admin/weeks/:id/props", requireAdmin, async (req, res) => {
+    const weekId = Number(req.params.id);
+    const week = Number.isInteger(weekId) ? await storage.getWeek(weekId) : undefined;
+    if (!week) return res.status(404).json({ message: "Week not found" });
+    const parsed = insertPropSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid prop", errors: parsed.error.issues });
+    if (!(await gameInWeek(parsed.data.gameId, weekId))) return res.status(400).json({ message: "That game is not in this week" });
+    const existing = await storage.listPropsByWeek(weekId);
+    const prop = await storage.createProp({
+      ...parsed.data,
+      weekId,
+      sortOrder: parsed.data.sortOrder ?? existing.reduce((m, p) => Math.max(m, p.sortOrder), 0) + 1,
+    });
+    res.json({ prop });
+  });
+
+  // Editing the line or points on a prop that already has a result regrades
+  // its picks, so stored points never disagree with the prop.
+  app.patch("/api/admin/props/:id", requireAdmin, async (req, res) => {
+    const parsed = insertPropSchema.partial().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid fields", errors: parsed.error.issues });
+    const prop = await storage.getProp(Number(req.params.id));
+    if (!prop) return res.status(404).json({ message: "Prop not found" });
+    if (!(await gameInWeek(parsed.data.gameId, prop.weekId))) return res.status(400).json({ message: "That game is not in this week" });
+    let updated = await storage.updateProp(prop.id, parsed.data);
+    if (!updated) return res.status(404).json({ message: "Prop not found" });
+    if (updated.actualValue != null && (parsed.data.line !== undefined || parsed.data.points !== undefined)) {
+      updated = await gradeProp(updated.id, updated.actualValue);
+    }
+    res.json({ prop: updated });
+  });
+
+  app.delete("/api/admin/props/:id", requireAdmin, async (req, res) => {
+    const prop = await storage.getProp(Number(req.params.id));
+    if (!prop) return res.status(404).json({ message: "Prop not found" });
+    const picks = await storage.listPropPicksByProp(prop.id);
+    if (picks.length > 0) {
+      return res.status(409).json({ message: `${picks.length} member(s) have picked this prop, so it can't be deleted` });
+    }
+    await storage.deleteProp(prop.id);
+    res.json({ ok: true });
+  });
+
+  // Enter (or correct) the stat that actually happened. over if actual > line,
+  // under if below, push if equal; sets every pick's points. null clears it.
+  app.post("/api/admin/props/:id/result", requireAdmin, async (req, res) => {
+    const parsed = z.object({ actualValue: z.number().finite().nullable() }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "actualValue must be a number (or null to clear)" });
+    const propId = Number(req.params.id);
+    if (!(await storage.getProp(propId))) return res.status(404).json({ message: "Prop not found" });
+    const prop = await gradeProp(propId, parsed.data.actualValue);
+    res.json({ prop });
   });
 
   // ---------------- ADMIN: GAME CANDIDATES / SELECTION ----------------

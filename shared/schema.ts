@@ -46,6 +46,9 @@ export interface Week {
   // behaves like the defaults.
   upsetPickEnabled: boolean;
   lockOfWeekEnabled: boolean;
+  // When every player prop in the week locks (ISO). Null = the earliest
+  // kickoff of the week's selected games; see `propLockMs` in shared/outcome.ts.
+  propLockTime: string | null;
 }
 
 export const insertWeekSchema = z.object({
@@ -60,6 +63,7 @@ export const insertWeekSchema = z.object({
   moneyGamesAssigned: z.boolean().optional(),
   upsetPickEnabled: z.boolean().optional(),
   lockOfWeekEnabled: z.boolean().optional(),
+  propLockTime: z.string().nullable().optional(),
 });
 export type InsertWeek = z.infer<typeof insertWeekSchema>;
 
@@ -139,6 +143,47 @@ export const insertPickSchema = z.object({
   submittedAt: z.string().min(1),
 });
 export type InsertPick = z.infer<typeof insertPickSchema>;
+
+// ---------- Player props (over/under picks, separate from game picks) ----------
+export type PropSelection = "over" | "under";
+export type PropResult = "pending" | "over" | "under" | "push";
+
+export interface Prop {
+  id: number;
+  weekId: number;
+  gameId: number | null; // informational only (shown as context); never used for locking
+  playerName: string;
+  team: string | null;
+  statLabel: string; // e.g. "Passing Yards"
+  line: number;
+  points: number;
+  sortOrder: number;
+  actualValue: number | null;
+  result: PropResult;
+  source: string | null;
+}
+
+export const insertPropSchema = z.object({
+  gameId: z.number().int().nullable().optional(),
+  playerName: z.string().trim().min(1).max(100),
+  team: z.string().trim().max(100).nullable().optional(),
+  statLabel: z.string().trim().min(1).max(100),
+  line: z.number().finite(),
+  points: z.number().int().min(1).max(20).optional(),
+  sortOrder: z.number().int().optional(),
+  source: z.string().trim().max(300).nullable().optional(),
+});
+export type InsertProp = z.infer<typeof insertPropSchema> & { weekId: number };
+
+export interface PropPick {
+  id: number;
+  propId: number;
+  userId: number;
+  selection: PropSelection;
+  isCorrect: boolean | null;
+  pointsEarned: number | null;
+  submittedAt: string;
+}
 
 // ---------- Upset Picks (bonus weekly pick) ----------
 export type UpsetResult = "pending" | "win" | "loss" | "push";
@@ -344,6 +389,7 @@ export interface MemberSeasonStats {
   money: PickRecord;
   lock: PickRecord; // Lock of the Week record (only weeks with the feature on)
   upsets: PickRecord & { points: number };
+  props: PickRecord & { points: number }; // player prop record and points
   weeks: MemberWeekStat[];
   weeklyWins: number; // outright top score
   weeklyPushes: number; // tied for top score

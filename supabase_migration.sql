@@ -29,7 +29,8 @@ create table if not exists weeks (
   payout_paid boolean not null default false,
   money_games_assigned boolean not null default false,
   upset_pick_enabled boolean not null default true,
-  lock_of_week_enabled boolean not null default false
+  lock_of_week_enabled boolean not null default false,
+  prop_lock_time text
 );
 
 create table if not exists games (
@@ -81,12 +82,40 @@ create table if not exists upset_picks (
   unique (week_id, user_id)
 );
 
+create table if not exists props (
+  id serial primary key,
+  week_id integer not null references weeks(id),
+  game_id integer references games(id), -- context only; props lock at the week's prop lock time
+  player_name text not null,
+  team text,
+  stat_label text not null,
+  line double precision not null,
+  points integer not null default 1,
+  sort_order integer not null default 0,
+  actual_value double precision,
+  result text not null default 'pending' check (result in ('pending','over','under','push')),
+  source text
+);
+
+create table if not exists prop_picks (
+  id serial primary key,
+  prop_id integer not null references props(id),
+  user_id integer not null references users(id),
+  selection text not null check (selection in ('over','under')),
+  is_correct boolean,
+  points_earned integer,
+  submitted_at text not null,
+  unique (prop_id, user_id)
+);
+
 -- Week-level settings and Lock of the Week. Run this on an existing database
 -- BEFORE publishing the code that uses it (safe to run more than once).
 -- Defaults keep every earlier week exactly as it was: upset pick on, lock off.
 alter table weeks add column if not exists upset_pick_enabled boolean not null default true;
 alter table weeks add column if not exists lock_of_week_enabled boolean not null default false;
 alter table picks add column if not exists is_lock boolean not null default false;
+alter table weeks add column if not exists prop_lock_time text;
+-- Player props: see also supabase_migration_props.sql (standalone, same SQL).
 
 -- RLS is intentionally not disabled here. See supabase_rls_lockdown.sql.
 

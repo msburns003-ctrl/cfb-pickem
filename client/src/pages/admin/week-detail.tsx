@@ -16,6 +16,7 @@ import { useLiveScores } from "@/hooks/use-live-scores";
 import { ArrowLeft, Plus, Trash2, Trophy, DollarSign, RefreshCw, Download, CloudDownload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ShareUpdateCard } from "@/components/ShareUpdateCard";
+import { AdminProps, type AdminProp } from "@/components/AdminProps";
 import { formatEastern, isoToEasternInputValue, easternInputValueToIso } from "@/lib/time";
 import type { GridResponse } from "@/lib/grid-pdf";
 import type { Game, Week } from "@shared/schema";
@@ -26,6 +27,8 @@ interface AdminWeekResponse {
   pickProgress: { userId: number; name: string; picksSubmitted: number; hasUpsetPick: boolean }[];
   ATS_THRESHOLD: number;
   weeklyWinners: { userId: number; name: string; points: number }[];
+  props: AdminProp[];
+  propLockTime: string; // effective: the override if set, else earliest kickoff (capped at the pick deadline)
   autoGrade: {
     enabled: boolean;
     status: { lastRunAt: string; savedScores: number; graded: boolean; error: string | null } | null;
@@ -267,6 +270,16 @@ export default function AdminWeekDetailPage() {
         )}
       </div>
 
+      <AdminProps
+        weekId={weekId}
+        props={data.props ?? []}
+        games={data.games}
+        onChanged={() => {
+          invalidate();
+          queryClient.invalidateQueries({ queryKey: [`/api/weeks/${weekId}/dashboard`] });
+        }}
+      />
+
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Week settings</CardTitle>
@@ -280,6 +293,30 @@ export default function AdminWeekDetailPage() {
               onBlur={(e) => e.target.value && updateWeekMutation.mutate({ pickDeadline: easternInputValueToIso(e.target.value) })}
               data-testid="input-edit-deadline"
             />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label>Props lock time (Eastern Time)</Label>
+            <div className="flex gap-2">
+              <Input
+                type="datetime-local"
+                key={week.propLockTime ?? "default"}
+                defaultValue={isoToEasternInputValue(week.propLockTime ?? data.propLockTime)}
+                onBlur={(e) =>
+                  e.target.value &&
+                  e.target.value !== isoToEasternInputValue(week.propLockTime ?? data.propLockTime) &&
+                  updateWeekMutation.mutate({ propLockTime: easternInputValueToIso(e.target.value) })
+                }
+                data-testid="input-edit-prop-lock"
+              />
+              {week.propLockTime && (
+                <Button type="button" variant="outline" onClick={() => updateWeekMutation.mutate({ propLockTime: null })} data-testid="button-reset-prop-lock">
+                  Reset
+                </Button>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {week.propLockTime ? "Set by you." : "Defaults to the first kickoff of the week."} All props lock together, never later than the pick deadline.
+            </p>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label>Money games per week</Label>

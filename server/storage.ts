@@ -9,6 +9,9 @@ import type {
   InsertPick,
   UpsetPick,
   InsertUpsetPick,
+  Prop,
+  InsertProp,
+  PropPick,
   CristoBallEntry,
   InsertCristoBallEntry,
   CristoBallResults,
@@ -112,6 +115,17 @@ export interface IStorage {
   updateUpsetPick(id: number, fields: Partial<UpsetPick>): Promise<UpsetPick | undefined>;
   batchUpdateUpsetPicks(updates: Array<{ id: number } & Partial<UpsetPick>>): Promise<void>;
 
+  // player props
+  listPropsByWeek(weekId: number): Promise<Prop[]>;
+  getProp(id: number): Promise<Prop | undefined>;
+  createProp(prop: InsertProp): Promise<Prop>;
+  updateProp(id: number, fields: Partial<Prop>): Promise<Prop | undefined>;
+  deleteProp(id: number): Promise<void>;
+  listPropPicksByWeek(weekId: number): Promise<PropPick[]>;
+  listPropPicksByProp(propId: number): Promise<PropPick[]>;
+  upsertPropPick(pick: { propId: number; userId: number; selection: "over" | "under"; submittedAt: string }): Promise<PropPick>;
+  batchUpdatePropPicks(updates: Array<{ id: number } & Partial<PropPick>>): Promise<void>;
+
   // cristo-ball
   getCristoBallEntry(userId: number, seasonYear: number): Promise<CristoBallEntry | undefined>;
   listCristoBallEntries(seasonYear: number): Promise<CristoBallEntry[]>;
@@ -201,6 +215,13 @@ export class DatabaseStorage implements IStorage {
     // Cascade manually: picks reference games (not weeks directly), so resolve
     // this week's game IDs first, then delete picks -> upset_picks -> games -> week.
     const gameIds = await this.gameIdsForWeek(id);
+    const props = await this.listPropsByWeek(id);
+    if (props.length > 0) {
+      const { error: propPicksError } = await supabase.from("prop_picks").delete().in("prop_id", props.map((p) => p.id));
+      assertNoError(propPicksError, "deleteWeek(prop_picks)");
+      const { error: propsError } = await supabase.from("props").delete().eq("week_id", id);
+      assertNoError(propsError, "deleteWeek(props)");
+    }
     if (gameIds.length > 0) {
       const { error: picksError } = await supabase.from("picks").delete().in("game_id", gameIds);
       assertNoError(picksError, "deleteWeek(picks)");
@@ -277,6 +298,9 @@ export class DatabaseStorage implements IStorage {
     }
   }
   async deleteGame(id: number): Promise<void> {
+    // A prop's game is display context only: detach it rather than block the delete.
+    const { error: detachError } = await supabase.from("props").update({ game_id: null }).eq("game_id", id);
+    assertNoError(detachError, "deleteGame(detach props)");
     const { error } = await supabase.from("games").delete().eq("id", id);
     assertNoError(error, "deleteGame");
   }
@@ -436,6 +460,74 @@ export class DatabaseStorage implements IStorage {
       });
       const { error } = await supabase.from("upset_picks").upsert(payload, { onConflict: "id" });
       assertNoError(error, "batchUpdateUpsetPicks");
+    }
+  }
+
+  // ---------- player props ----------
+  async listPropsByWeek(weekId: number): Promise<Prop[]> {
+    const { data, error } = await supabase
+      .from("props")
+      .select("*")
+      .eq("week_id", weekId)
+      .order("sort_order", { ascending: true })
+      .order("id", { ascending: true });
+    assertNoError(error, "listPropsByWeek");
+    return rowsToCamel<Prop>(data);
+  }
+  async getProp(id: number): Promise<Prop | undefined> {
+    const { data, error } = await supabase.from("props").select("*").eq("id", id).maybeSingle();
+    assertNoError(error, "getProp");
+    return rowToCamel<Prop>(data);
+  }
+  async createProp(prop: InsertProp): Promise<Prop> {
+    const { data, error } = await supabase.from("props").insert(objectToSnake(prop)).select().single();
+    assertNoError(error, "createProp");
+    return rowToCamel<Prop>(data)!;
+  }
+  async updateProp(id: number, fields: Partial<Prop>): Promise<Prop | undefined> {
+    const { data, error } = await supabase.from("props").update(objectToSnake(fields)).eq("id", id).select().maybeSingle();
+    assertNoError(error, "updateProp");
+    return rowToCamel<Prop>(data);
+  }
+  async deleteProp(id: number): Promise<void> {
+    const { error } = await supabase.from("props").delete().eq("id", id);
+    assertNoError(error, "deleteProp");
+  }
+  async listPropPicksByWeek(weekId: number): Promise<PropPick[]> {
+    const props = await this.listPropsByWeek(weekId);
+    if (props.length === 0) return [];
+    const { data, error } = await supabase.from("prop_picks").select("*").in("prop_id", props.map((p) => p.id));
+    assertNoError(error, "listPropPicksByWeek");
+    return rowsToCamel<PropPick>(data);
+  }
+  async listPropPicksByProp(propId: number): Promise<PropPick[]> {
+    const { data, error } = await supabase.from("prop_picks").select("*").eq("prop_id", propId);
+    assertNoError(error, "listPropPicksByProp");
+    return rowsToCamel<PropPick>(data);
+  }
+  async upsertPropPick(pick: { propId: number; userId: number; selection: "over" | "under"; submittedAt: string }): Promise<PropPick> {
+    // Atomic insert-or-update on (prop_id, user_id); grading columns are not written.
+    const { data, error } = await supabase
+      .from("prop_picks")
+      .upsert(objectToSnake(pick), { onConflict: "prop_id,user_id" })
+      .select()
+      .single();
+    assertNoError(error, "upsertPropPick");
+    return rowToCamel<PropPick>(data)!;
+  }
+  async batchUpdatePropPicks(updates: Array<{ id: number } & Partial<PropPick>>): Promise<void> {
+    if (updates.length === 0) return;
+    for (const group of chunk(updates, 200)) {
+      const { data: existingRows, error: fetchError } = await supabase.from("prop_picks").select("*").in("id", group.map((u) => u.id));
+      assertNoError(fetchError, "batchUpdatePropPicks(fetch existing)");
+      const existingById = new Map(rowsToCamel<PropPick>(existingRows).map((p) => [p.id, p]));
+      const payload = group.map((u) => {
+        const existing = existingById.get(u.id);
+        if (!existing) throw new Error(`batchUpdatePropPicks: prop pick id ${u.id} not found`);
+        return objectToSnake({ ...existing, ...u });
+      });
+      const { error } = await supabase.from("prop_picks").upsert(payload, { onConflict: "id" });
+      assertNoError(error, "batchUpdatePropPicks");
     }
   }
 

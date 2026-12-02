@@ -264,6 +264,9 @@ export default function StatsPage() {
             <RecordTile label="Against the spread" record={member.ats} testId="tile-ats" />
             <RecordTile label="Straight up" record={member.su} testId="tile-su" />
             <RecordTile label="Money games" record={member.money} testId="tile-money" />
+            {(member.props?.wins ?? 0) + (member.props?.losses ?? 0) + (member.props?.pushes ?? 0) > 0 && (
+              <RecordTile label="Player props" record={member.props} testId="tile-props" />
+            )}
             {(member.lock?.wins ?? 0) + (member.lock?.losses ?? 0) + (member.lock?.pushes ?? 0) > 0 && (
               <RecordTile label="Lock of the Week" record={member.lock} testId="tile-lock" />
             )}

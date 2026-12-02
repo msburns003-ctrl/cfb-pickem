@@ -4,6 +4,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { GameCard } from "@/components/GameCard";
 import { UpsetPickPanel } from "@/components/UpsetPickPanel";
+import { PlayerProps } from "@/components/PlayerProps";
 import { CountdownTimer } from "@/components/CountdownTimer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ import { InstallAppBanner } from "@/components/InstallAppCard";
 import { useAuth } from "@/lib/auth";
 import { formatEastern } from "@/lib/time";
 import { Save } from "lucide-react";
-import type { Game, Pick, UpsetPick, Week } from "@shared/schema";
+import type { Game, Pick, Prop, PropPick, PropSelection, UpsetPick, Week } from "@shared/schema";
 
 interface DashboardResponse {
   week: Week;
@@ -28,6 +29,9 @@ interface DashboardResponse {
   availableForUpset: Game[];
   myPicks: Pick[];
   myUpsetPick: UpsetPick | null;
+  props: Prop[];
+  myPropPicks: PropPick[];
+  propLockTime: string; // when every prop in the week locks (ISO)
   deadlinePassed: boolean;
   locked: boolean;
 }
@@ -349,6 +353,39 @@ export default function DashboardPage() {
     },
   });
 
+  // Player props save as soon as Over/Under is tapped (changeable until the
+  // props lock). Optimistic, rolled back if the server says no.
+  const propMutation = useMutation({
+    mutationFn: async ({ propId, selection }: { propId: number; selection: PropSelection }) =>
+      apiRequest("POST", `/api/props/${propId}/pick`, { selection }),
+    onMutate: async ({ propId, selection }) => {
+      const dashKey = [`/api/weeks/${activeWeekId}/dashboard`];
+      await queryClient.cancelQueries({ queryKey: dashKey });
+      const previous = queryClient.getQueryData<DashboardResponse>(dashKey);
+      if (previous) {
+        const others = previous.myPropPicks.filter((p) => p.propId !== propId);
+        const existing = previous.myPropPicks.find((p) => p.propId === propId);
+        queryClient.setQueryData<DashboardResponse>(dashKey, {
+          ...previous,
+          myPropPicks: [
+            ...others,
+            existing
+              ? { ...existing, selection }
+              : { id: -Date.now(), propId, userId: user?.id ?? 0, selection, isCorrect: null, pointsEarned: null, submittedAt: new Date().toISOString() },
+          ],
+        });
+      }
+      return { previous };
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData([`/api/weeks/${activeWeekId}/dashboard`], ctx.previous);
+      toast({ title: "Couldn't save your prop pick", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: [`/api/weeks/${activeWeekId}/dashboard`] });
+    },
+  });
+
   const picksByGame = useMemo(() => {
     const map = new Map<number, Pick>();
     data?.myPicks.forEach((p) => map.set(p.gameId, p));
@@ -397,7 +434,9 @@ export default function DashboardPage() {
     ? tallyWeek(
         data.games,
         Object.fromEntries(data.myPicks.map((p) => [p.gameId, p])),
-        data.myPicks.reduce((sum, p) => sum + (p.pointsEarned ?? 0), 0) + (data.myUpsetPick?.pointsEarned ?? 0),
+        data.myPicks.reduce((sum, p) => sum + (p.pointsEarned ?? 0), 0) +
+          (data.myUpsetPick?.pointsEarned ?? 0) +
+          (data.myPropPicks ?? []).reduce((sum, p) => sum + (p.pointsEarned ?? 0), 0),
         data.myUpsetPick && { ...data.myUpsetPick, game: upsetGame },
         liveScores,
         lockEnabled,
@@ -552,6 +591,16 @@ export default function DashboardPage() {
               </Button>
             </div>
           )}
+
+          <PlayerProps
+            props={data.props ?? []}
+            myPicks={data.myPropPicks ?? []}
+            games={[...data.games, ...data.availableForUpset]}
+            lockTime={data.propLockTime}
+            locked={data.week.status !== "open" || now >= new Date(data.propLockTime).getTime()}
+            pendingPropId={propMutation.isPending ? propMutation.variables?.propId ?? null : null}
+            onPick={(propId, selection) => propMutation.mutate({ propId, selection })}
+          />
 
           {upsetEnabled && (
             <UpsetPickPanel
