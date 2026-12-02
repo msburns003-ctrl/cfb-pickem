@@ -8,7 +8,7 @@ import { isRunningAsApp } from "@/lib/install";
 
 // Shown only in the home-screen app, which has no browser reload or
 // pull-to-refresh. Refetches the data on screen without reloading the page,
-// so unsaved picks are kept.
+// so nothing on screen is lost.
 export function RefreshButton({ className }: { className?: string }) {
   const queryClient = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);

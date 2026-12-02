@@ -225,11 +225,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json({ pick });
   });
 
-  // Saves several picks for this week in one request. The picks page stages
-  // selections locally as the member clicks around and only calls this once
-  // they hit "Save picks" — so a member flipping between teams a few times
-  // doesn't fire a network request per click, and this remains a single
-  // request no matter how many games they changed.
+  // Saves several picks for this week in one request. The This Week page no
+  // longer uses this: it saves each tap through POST /api/weeks/:id/picks
+  // above. Kept for compatibility with older open pages and scripts.
   //
   // Each entry is validated the same way as the single-pick route above, but
   // independently: a bad entry (game not in this slate, team not playing,

@@ -20,7 +20,7 @@ function insideScrolledElement(target: EventTarget | null) {
 
 // Pull-to-refresh for the home-screen app, which has none of its own (browser
 // tabs keep the browser's). Pulling down from the top of the page refetches
-// the data on screen without reloading, so unsaved picks are kept.
+// the data on screen without reloading, so nothing on screen is lost.
 export function PullToRefresh() {
   const queryClient = useQueryClient();
   const [pull, setPull] = useState(0);
