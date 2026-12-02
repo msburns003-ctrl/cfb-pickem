@@ -6,16 +6,9 @@ import type { QueryClient } from "@tanstack/react-query";
 // on every focus (members flip to ESPN constantly on game day), so instead:
 //   - back after REFETCH_AFTER_MS hidden: refetch the data on screen
 //   - back after RELOAD_AFTER_MS hidden: reload the page, picking up any
-//     newly published version (skipped while picks are unsaved)
+//     newly published version
 const REFETCH_AFTER_MS = 2 * 60 * 1000;
 const RELOAD_AFTER_MS = 30 * 60 * 1000;
-
-let unsavedChanges = false;
-
-/** Pages with unsaved edits set this so a return reload never discards them. */
-export function setUnsavedChanges(value: boolean) {
-  unsavedChanges = value;
-}
 
 export function refreshData(queryClient: QueryClient) {
   return queryClient.invalidateQueries({ refetchType: "active" });
@@ -31,7 +24,7 @@ export function startAppRefresh(queryClient: QueryClient) {
     if (hiddenAt === null) return;
     const away = Date.now() - hiddenAt;
     hiddenAt = null;
-    if (away >= RELOAD_AFTER_MS && !unsavedChanges) {
+    if (away >= RELOAD_AFTER_MS) {
       window.location.reload();
     } else if (away >= REFETCH_AFTER_MS) {
       void refreshData(queryClient);

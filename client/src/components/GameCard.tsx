@@ -56,7 +56,6 @@ interface GameCardProps {
   game: Game;
   pick?: Pick | null;
   selectedTeam?: string | null;
-  unsaved?: boolean;
   locked: boolean;
   // True when this game has started but the rest of the week is still open.
   kickedOff?: boolean;
@@ -69,14 +68,14 @@ interface GameCardProps {
   onSelect?: (selectedTeam: string) => void;
   // Lock of the Week (only passed in weeks with the feature on). `canToggleLock`
   // is false once picks or this game (or your current lock's game) have locked,
-  // or while the pick isn't saved yet.
+  // or while there is no pick on this game yet.
   lockEnabled?: boolean;
   canToggleLock?: boolean;
   lockPending?: boolean;
   onToggleLock?: () => void;
 }
 
-export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff, live, teamInfo, split, onSelect, lockEnabled, canToggleLock, lockPending, onToggleLock }: GameCardProps) {
+export function GameCard({ game, pick, selectedTeam, locked, kickedOff, live, teamInfo, split, onSelect, lockEnabled, canToggleLock, lockPending, onToggleLock }: GameCardProps) {
   const isFavoriteAway = game.favoriteTeam === game.awayTeam;
   // Always show the spread as reference info, even for straight-up games —
   // it just isn't the basis for grading unless pickType is "ATS".
@@ -93,10 +92,8 @@ export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff,
       ? { state: "post", awayScore: game.awayScore, homeScore: game.homeScore, detail: "Final" }
       : live;
   const pickStatus =
-    score && selectedTeam && !unsaved ? livePickStatus(game, selectedTeam, score.awayScore, score.homeScore) : null;
-  const result = unsaved
-    ? "pending"
-    : pickResult(game, pick, selectedTeam, score?.state === "post" ? score : null);
+    score && selectedTeam ? livePickStatus(game, selectedTeam, score.awayScore, score.homeScore) : null;
+  const result = pickResult(game, pick, selectedTeam, score?.state === "post" ? score : null);
 
   return (
     <div className="rounded-lg border border-card-border bg-card p-4" data-testid={`card-game-${game.id}`}>
@@ -224,9 +221,7 @@ export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff,
         <p className="mt-3 text-xs text-muted-foreground">No pick made before kickoff.</p>
       )}
       {!graded && selectedTeam && !pickStatus && (
-        <p className={cn("mt-3 text-xs", unsaved ? "font-medium text-accent" : "text-muted-foreground")}>
-          {unsaved ? `${selectedTeam} selected \u2014 not saved yet` : `You picked ${selectedTeam}.`}
-        </p>
+        <p className="mt-3 text-xs text-muted-foreground">You picked {selectedTeam}.</p>
       )}
       {lockEnabled && (isLock || canToggleLock) && (
         <div className="mt-3 flex flex-wrap items-center gap-2">

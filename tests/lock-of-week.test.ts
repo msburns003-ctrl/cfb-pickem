@@ -213,9 +213,34 @@ describe("lock and upset endpoints", () => {
     pick({ id: 1, gameId: 11, userId: 1, selectedTeam: "C" });
     const cookie = await loginAs();
     await send("POST", "/api/weeks/1/lock-pick", cookie, { gameId: 11 });
-    const res = await send("POST", "/api/weeks/1/picks/batch", cookie, { picks: [{ gameId: 11, selectedTeam: "D" }] });
-    expect((await res.json()).saved).toHaveLength(1);
+    const res = await send("POST", "/api/weeks/1/picks", cookie, { gameId: 11, selectedTeam: "D" });
+    expect(res.status).toBe(200);
     expect(p(1)).toMatchObject({ selectedTeam: "D", isLock: true });
+  });
+
+  // This Week saves each tap through the single-game route, so a member can
+  // pick and lock back to back, then flip teams, with no other save step.
+  it("tap-to-save: pick, lock straight away, change team, lock survives", async () => {
+    seed();
+    const cookie = await loginAs();
+    expect((await send("POST", "/api/weeks/1/picks", cookie, { gameId: 11, selectedTeam: "C" })).status).toBe(200);
+    expect((await send("POST", "/api/weeks/1/lock-pick", cookie, { gameId: 11 })).status).toBe(200);
+    expect((await send("POST", "/api/weeks/1/picks", cookie, { gameId: 11, selectedTeam: "D" })).status).toBe(200);
+    expect((await send("POST", "/api/weeks/1/picks", cookie, { gameId: 11, selectedTeam: "C" })).status).toBe(200);
+    const mine = db.picks.filter((x) => x.userId === 1);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ gameId: 11, selectedTeam: "C", isLock: true });
+  });
+
+  it("single-pick route rejects a started game, a bad team, an off-slate game and a closed week", async () => {
+    seed();
+    const cookie = await loginAs();
+    expect((await send("POST", "/api/weeks/1/picks", cookie, { gameId: 10, selectedTeam: "A" })).status).toBe(403);
+    expect((await send("POST", "/api/weeks/1/picks", cookie, { gameId: 11, selectedTeam: "Z" })).status).toBe(400);
+    expect((await send("POST", "/api/weeks/1/picks", cookie, { gameId: 13, selectedTeam: "G" })).status).toBe(400);
+    db.weeks[0].status = "locked";
+    expect((await send("POST", "/api/weeks/1/picks", cookie, { gameId: 11, selectedTeam: "C" })).status).toBe(403);
+    expect(db.picks).toHaveLength(0);
   });
 
   it("shows the lock on the grid once picks are locked, with points", async () => {
