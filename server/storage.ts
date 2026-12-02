@@ -102,6 +102,7 @@ export interface IStorage {
   getPick(gameId: number, userId: number): Promise<Pick | undefined>;
   upsertPick(pick: InsertPick): Promise<Pick>;
   updatePick(id: number, fields: Partial<Pick>): Promise<Pick | undefined>;
+  setPickLock(weekId: number, userId: number, gameId: number | null): Promise<void>;
   batchUpdatePicks(updates: Array<{ id: number } & Partial<Pick>>): Promise<void>;
 
   // upset picks
@@ -326,6 +327,26 @@ export class DatabaseStorage implements IStorage {
     const { data, error } = await supabase.from("picks").update(payload).eq("id", id).select().maybeSingle();
     assertNoError(error, "updatePick");
     return rowToCamel<Pick>(data);
+  }
+  /**
+   * Makes `gameId` this member's Lock of the Week (or clears their lock when
+   * null), so at most one pick per member per week is flagged. The old lock is
+   * cleared first: if the second write fails the member is left with no lock
+   * (and can retry) rather than two.
+   */
+  async setPickLock(weekId: number, userId: number, gameId: number | null): Promise<void> {
+    const gameIds = await this.gameIdsForWeek(weekId);
+    if (gameIds.length === 0) return;
+    const { error: clearError } = await supabase
+      .from("picks")
+      .update({ is_lock: false })
+      .eq("user_id", userId)
+      .in("game_id", gameIds)
+      .eq("is_lock", true);
+    assertNoError(clearError, "setPickLock(clear)");
+    if (gameId == null) return;
+    const { error } = await supabase.from("picks").update({ is_lock: true }).eq("user_id", userId).eq("game_id", gameId);
+    assertNoError(error, "setPickLock(set)");
   }
   /**
    * Updates many picks in as few round-trips as possible: each chunk is sent

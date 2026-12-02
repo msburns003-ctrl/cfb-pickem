@@ -2,10 +2,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { formatEastern } from "@/lib/time";
-import { Tv, Check, X, Coins, Users } from "lucide-react";
+import { Tv, Check, X, Coins, Users, Lock, LockOpen } from "lucide-react";
 import type { Game, LiveScore, Pick, TeamInfo } from "@shared/schema";
 import { TeamLogo } from "@/components/TeamLogo";
-import { livePickStatus, pickResult, type LivePickStatus, type PickResult } from "@shared/outcome";
+import { livePickStatus, pickResult, gamePointValue, type LivePickStatus, type PickResult } from "@shared/outcome";
 
 function teamLabel(team: string, rank: number | null) {
   return rank ? `#${rank} ${team}` : team;
@@ -67,9 +67,16 @@ interface GameCardProps {
   // How the league picked this game; only provided once it has kicked off.
   split?: Split;
   onSelect?: (selectedTeam: string) => void;
+  // Lock of the Week (only passed in weeks with the feature on). `canToggleLock`
+  // is false once picks or this game (or your current lock's game) have locked,
+  // or while the pick isn't saved yet.
+  lockEnabled?: boolean;
+  canToggleLock?: boolean;
+  lockPending?: boolean;
+  onToggleLock?: () => void;
 }
 
-export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff, live, teamInfo, split, onSelect }: GameCardProps) {
+export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff, live, teamInfo, split, onSelect, lockEnabled, canToggleLock, lockPending, onToggleLock }: GameCardProps) {
   const isFavoriteAway = game.favoriteTeam === game.awayTeam;
   // Always show the spread as reference info, even for straight-up games —
   // it just isn't the basis for grading unless pickType is "ATS".
@@ -77,6 +84,7 @@ export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff,
   const homeLine = isFavoriteAway ? `+${game.spread}` : `-${game.spread}`;
 
   const graded = game.status === "final" && pick?.pointsEarned != null;
+  const isLock = !!lockEnabled && pick?.isLock === true;
 
   // Before grading, show the saved final score if there is one, else ESPN's.
   const score: LiveScore | undefined = graded
@@ -110,6 +118,11 @@ export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff,
           <Badge variant="outline" className="text-[10px]">
             {game.pickType === "ATS" ? "Against the spread" : "Straight up"}
           </Badge>
+          {isLock && (
+            <Badge className="gap-1 bg-amber-500 text-[10px] text-white hover:bg-amber-500" data-testid={`badge-lock-${game.id}`}>
+              <Lock className="h-3 w-3" /> Lock of the Week
+            </Badge>
+          )}
           {game.isMoneyGame && (
             <Badge className="gap-1 bg-accent text-accent-foreground text-[10px]" data-testid={`badge-money-${game.id}`}>
               <Coins className="h-3 w-3" /> Money game · 2pts
@@ -158,7 +171,9 @@ export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff,
               ? `+${pick.pointsEarned} point${pick.pointsEarned === 1 ? "" : "s"}`
               : result === "push"
                 ? "Push · 0 points"
-                : "0 points"}
+                : pick.pointsEarned! < 0
+                  ? `${pick.pointsEarned} point${pick.pointsEarned === -1 ? "" : "s"}`
+                  : "0 points"}
           </span>
           {game.awayScore != null && game.homeScore != null && (
             <span className="text-muted-foreground">
@@ -207,6 +222,27 @@ export function GameCard({ game, pick, selectedTeam, unsaved, locked, kickedOff,
         <p className={cn("mt-3 text-xs", unsaved ? "font-medium text-accent" : "text-muted-foreground")}>
           {unsaved ? `${selectedTeam} selected \u2014 not saved yet` : `You picked ${selectedTeam}.`}
         </p>
+      )}
+      {lockEnabled && (isLock || canToggleLock) && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={isLock ? "default" : "outline"}
+            disabled={!canToggleLock || lockPending}
+            aria-pressed={isLock}
+            onClick={() => onToggleLock?.()}
+            data-testid={`button-lock-${game.id}`}
+          >
+            {isLock ? <Lock className="h-4 w-4" aria-hidden /> : <LockOpen className="h-4 w-4" aria-hidden />}
+            {isLock ? "Locked" : "Make this my Lock"}
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            {isLock
+              ? `Right: +${2 * gamePointValue(game)}. Wrong: -${gamePointValue(game)}. A push is 0.`
+              : "Double points if right, minus the base points if wrong. One per week."}
+          </span>
+        </div>
       )}
       {split && split.totalPicks > 0 && (
         <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground" data-testid={`text-split-${game.id}`}>

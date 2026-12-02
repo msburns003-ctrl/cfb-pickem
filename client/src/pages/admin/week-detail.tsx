@@ -94,6 +94,8 @@ export default function AdminWeekDetailPage() {
       invalidate();
       queryClient.invalidateQueries({ queryKey: ["/api/weeks"] });
     },
+    onError: (err) =>
+      toast({ title: "Couldn't update the week", description: err instanceof Error ? err.message : undefined, variant: "destructive" }),
   });
 
   const addGameMutation = useMutation({
@@ -286,8 +288,36 @@ export default function AdminWeekDetailPage() {
               min={0}
               defaultValue={week.moneyGameCount}
               onBlur={(e) => updateWeekMutation.mutate({ moneyGameCount: Number(e.target.value) })}
+              disabled={week.lockOfWeekEnabled === true}
               data-testid="input-edit-money-count"
             />
+            {week.lockOfWeekEnabled === true && (
+              <p className="text-xs text-muted-foreground">Lock of the Week weeks have no money games.</p>
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <Switch
+                checked={week.upsetPickEnabled !== false}
+                onCheckedChange={(checked) => updateWeekMutation.mutate({ upsetPickEnabled: checked })}
+                data-testid="switch-upset-pick-enabled"
+              />
+              <Label>Bonus underdog pick</Label>
+            </div>
+            <p className="text-xs text-muted-foreground">Off hides the underdog pick for members this week.</p>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <Switch
+                checked={week.lockOfWeekEnabled === true}
+                onCheckedChange={(checked) => updateWeekMutation.mutate({ lockOfWeekEnabled: checked })}
+                data-testid="switch-lock-of-week-enabled"
+              />
+              <Label>Lock of the Week</Label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Each member locks one pick: double points if right, minus the base if wrong. Turns money games off. Can't be changed once picks are graded.
+            </p>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label>Status</Label>
@@ -577,7 +607,7 @@ export default function AdminWeekDetailPage() {
                 <span>{p.name}</span>
                 <span className={cn("text-xs font-medium", submissionTextStyles[status])}>
                   {p.picksSubmitted}/{selectedGames.length}
-                  {p.hasUpsetPick ? " +U" : ""}
+                  {week.upsetPickEnabled !== false && p.hasUpsetPick ? " +U" : ""}
                 </span>
               </div>
             );

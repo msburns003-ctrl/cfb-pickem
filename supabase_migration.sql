@@ -27,7 +27,9 @@ create table if not exists weeks (
   status text not null default 'setup' check (status in ('setup','open','locked','graded')),
   payout_amount double precision,
   payout_paid boolean not null default false,
-  money_games_assigned boolean not null default false
+  money_games_assigned boolean not null default false,
+  upset_pick_enabled boolean not null default true,
+  lock_of_week_enabled boolean not null default false
 );
 
 create table if not exists games (
@@ -60,6 +62,7 @@ create table if not exists picks (
   selected_team text not null,
   is_correct boolean,
   points_earned integer,
+  is_lock boolean not null default false,
   submitted_at text not null,
   unique (game_id, user_id)
 );
@@ -77,6 +80,13 @@ create table if not exists upset_picks (
   submitted_at text not null,
   unique (week_id, user_id)
 );
+
+-- Week-level settings and Lock of the Week. Run this on an existing database
+-- BEFORE publishing the code that uses it (safe to run more than once).
+-- Defaults keep every earlier week exactly as it was: upset pick on, lock off.
+alter table weeks add column if not exists upset_pick_enabled boolean not null default true;
+alter table weeks add column if not exists lock_of_week_enabled boolean not null default false;
+alter table picks add column if not exists is_lock boolean not null default false;
 
 -- RLS is intentionally not disabled here. See supabase_rls_lockdown.sql.
 

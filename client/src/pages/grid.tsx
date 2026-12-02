@@ -76,6 +76,8 @@ export default function GridPage() {
       </span>
     );
   };
+  const lockWeek = data?.week.lockOfWeekEnabled === true;
+  const upsetWeek = data?.week.upsetPickEnabled !== false;
   const tallies = new Map<number, WeekTally>(
     (data?.grid ?? []).map((row) => [
       row.userId,
@@ -88,6 +90,7 @@ export default function GridPage() {
           game: data!.upsetGames?.find((g) => g.id === row.upsetPick!.gameId),
         },
         liveScores,
+        lockWeek,
       ),
     ]),
   );
@@ -235,11 +238,13 @@ export default function GridPage() {
                         })()}
                       </th>
                     ))}
-                    <th className="px-3 py-2 text-center font-medium whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1">
-                        <TrendingUp className="h-3.5 w-3.5" /> Upset
-                      </span>
-                    </th>
+                    {upsetWeek && (
+                      <th className="px-3 py-2 text-center font-medium whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1">
+                          <TrendingUp className="h-3.5 w-3.5" /> Upset
+                        </span>
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tfoot>
@@ -280,7 +285,7 @@ export default function GridPage() {
                         </td>
                       );
                     })}
-                    <td className="px-3 py-2" />
+                    {upsetWeek && <td className="px-3 py-2" />}
                   </tr>
                 </tfoot>
                 <tbody>
@@ -332,10 +337,13 @@ export default function GridPage() {
                             )}
                           >
                             {pick ? teamCell(pick.selectedTeam) : <span className="text-muted-foreground">—</span>}
+                            {lockWeek && pick?.isLock && (
+                              <Lock className="ml-1 inline h-3 w-3 align-middle text-amber-600 dark:text-amber-400" aria-label="Lock of the Week" />
+                            )}
                           </td>
                         );
                       })}
-                      <td
+                      {upsetWeek && <td
                         className={cn(
                           "px-3 py-2 text-center whitespace-nowrap",
                           (!row.upsetPick || row.upsetPick.result === "pending") && "text-muted-foreground",
@@ -364,7 +372,7 @@ export default function GridPage() {
                         ) : (
                           "—"
                         )}
-                      </td>
+                      </td>}
                     </tr>
                   ))}
                 </tbody>

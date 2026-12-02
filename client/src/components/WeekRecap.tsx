@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { ArrowDown, ArrowUp, BarChart3, LayoutGrid, Trophy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { GridResponse } from "@/lib/grid-pdf";
+import { signedPoints } from "@shared/outcome";
 import type { Pick, SeasonStatsResponse, UpsetPick, Week } from "@shared/schema";
 
 function ordinal(n: number) {
@@ -45,6 +46,8 @@ export function WeekRecap({ week, userId, myPicks, myUpsetPick }: WeekRecapProps
   const bestPoints = Math.max(0, ...upsetWins.map((r) => r.upsetPick!.pointsEarned));
   const best = upsetWins.filter((r) => r.upsetPick!.pointsEarned === bestPoints && bestPoints > 0);
   const bestTeam = best[0]?.upsetPick;
+  // Lock of the Week result, from the member's own graded picks.
+  const myLock = week.lockOfWeekEnabled === true ? myPicks.find((p) => p.isLock && p.pointsEarned != null) : undefined;
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-accent/40 bg-accent/10 p-4 text-sm" data-testid="card-week-recap">
@@ -57,6 +60,7 @@ export function WeekRecap({ week, userId, myPicks, myUpsetPick }: WeekRecapProps
           You: <span className="font-semibold text-foreground">{myWeek?.points ?? 0} pts</span>
           {wins + losses > 0 && ` (${wins}–${losses})`}
           {myUpsetPick?.result === "win" && ` · upset +${myUpsetPick.pointsEarned}`}
+          {myLock && ` · lock ${signedPoints(myLock.pointsEarned!)}`}
           {myWeek && memberCount > 0 && ` · ${ordinal(myWeek.weekRank)} of ${memberCount} this week`}
         </p>
         {myWeek && (

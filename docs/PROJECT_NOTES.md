@@ -2,14 +2,17 @@
 
 Living notes so a new session (or person) can pick up where the last one left off. `CLAUDE.md` holds the rules; this file holds the state. Update it when something here changes.
 
-_Last updated: November 25, 2026._
+_Last updated: December 2, 2026._
 
 ## Status
 
 - All work through pull request #21 is merged into `main`. **Pushing to GitHub doesn't update the live site** — it changes only when the commissioner publishes through Perplexity Computer. Check with the commissioner what has been published before assuming something is live.
-- CI (`.github/workflows/ci.yml`) runs type check, 85 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
+- CI (`.github/workflows/ci.yml`) runs type check, 110 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
 
 ## Waiting on the commissioner
+
+- **Run the Lock of the Week migration, then publish** (branch `feature/per-game-point-values`, not pushed yet). The three `alter table ... add column if not exists` statements at the end of `supabase_migration.sql` add `weeks.upset_pick_enabled`, `weeks.lock_of_week_enabled` and `picks.is_lock`. Run them in Supabase before publishing. Then turn on **Lock of the Week** per week in Admin → week → Week settings. New weeks created automatically from the previous one do **not** copy these switches (upset on, lock off): set them each week.
+- **Per-game point values are not in the code yet.** The branch name says per-game point values, but nothing like it exists on `main` or this branch. Lock scoring uses `gamePointValue(game)` in `shared/outcome.ts`: `game.pointValue` if set, else 2 for a money game, else 1. `Game.pointValue` is an optional field that is **not stored in the database or imported from anywhere**, so in production every base is 1 (a lock win is +2, a loss -1) until that feature lands and fills it in. Tests set `pointValue` directly (e.g. 3 for a Power 4 game).
 
 - **Lock down Supabase, in this order.** The code prefers `SUPABASE_SERVICE_ROLE_KEY`, then the host's credential relay (`CUSTOM_CRED_*_URL` + `CUSTOM_CRED_*_PROXY_AUTH_KEY`, how pplx.app actually delivers the saved secret key to a published app), and, until one of those is usable, keeps using the anon key and logs `still using the public anon key` every 15 minutes. That fallback is what keeps a publish from taking the site down. Do not run `supabase_rls_lockdown.sql` until `GET /api/admin/db-key-status` reports `service_role` or `relay` (an admin can check from the site instead of reading sandbox logs). Step-by-step is in the pull request. After the SQL has been run, local `.env` needs the same secret key or `npm run dev` cannot read the database.
 - **Publish** the latest `main` through Perplexity.
@@ -28,6 +31,8 @@ ESPN is blocked from the dev environment, so these were tested only with stubbed
 - **Scoring unranked games:** score checks now request every FBS game (`groups=80`). Confirm unranked slate games grade automatically.
 
 ## Decisions and trade-offs
+
+- **Lock of the Week and week settings** (Dec 2): see the rules in `CLAUDE.md` and `security_review_lock_of_week.md`. Scoring is in `gradeCompletedGames` (`pickPoints` in `shared/outcome.ts`); a lock is `picks.is_lock`; endpoints are `POST`/`DELETE /api/weeks/:id/lock-pick`. Money games: `assignMoneyGames` treats the count as 0 in lock weeks, and flipping the lock setting resets `money_games_assigned` so they are redone. Admins can't flip the lock setting once any pick in the week is graded (it would silently re-score finished games on the next grade). Season stats gained a `lock` record (shown on the stats page only for members with a graded lock). Negative points audit: standings, season stats, grid totals/sort, week winners, projection, stats chart (negative bars sit on the baseline), recap and PDF all handle totals below zero; "weekly winner" still requires more than 0 points, as before. The lock's extra visibility rule: only through the grid, which unlocks with the week's picks. Lock picks in the PDF are shaded amber and marked `(LOCK)` because the PDF font has no lock symbol. If the upset pick is off, the Upset column is dropped from the grid and PDF, and pick reminders stop asking for it.
 
 - **One session token per member, shared across devices** (`server/routes.ts` login). Logging in on a new device no longer logs out the others; logout is per device; changing the password (or an admin reset) signs out everywhere. Trade-off: logout doesn't revoke the token server-side. The full fix is a per-device sessions table (needs a migration).
 - **Rate limits are keyed by account, never IP** (`server/rate-limit.ts`). Login locks an account after 5 failures in 15 minutes, even for the right password. Trade-off: someone who knows a member's email can keep that account locked; the member gets in via Forgot password or an admin reset. The August pull request #1 (IP-based, by Kevin Harris) was closed in favor of #20; see its comment for why.

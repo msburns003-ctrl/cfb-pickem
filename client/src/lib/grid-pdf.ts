@@ -9,7 +9,7 @@ export interface GridRow {
   name: string;
   weekPoints: number;
   totalPoints: number;
-  picks: Record<number, { selectedTeam: string; isCorrect: boolean | null }>;
+  picks: Record<number, { selectedTeam: string; isCorrect: boolean | null; pointsEarned?: number | null; isLock?: boolean }>;
   upsetPick: {
     underdogTeam: string;
     favoriteTeam: string;
@@ -56,6 +56,7 @@ const COLOR = {
   upsetLoss: [185, 28, 28] as RGB,
   upsetPush: [180, 95, 6] as RGB,
   footFill: [225, 233, 227] as RGB,
+  lockPick: [253, 224, 140] as RGB, // amber: Lock of the Week
 };
 
 /** Prefixes a team name with its AP rank when it's on the ranked side of `g`. */
@@ -126,30 +127,34 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
 
   const FIXED_COLS = 4; // #, Member, Total Points, Week Points
   const blankFixed = ["", "", "", ""] as (string | number)[];
+  // Weeks with the bonus underdog pick turned off drop the Upset columns.
+  const showUpset = week.upsetPickEnabled !== false;
+  const lockWeek = week.lockOfWeekEnabled === true;
+  const tail = (...cells: (string | number)[]) => (showUpset ? cells : []);
 
   const head: (string | number)[][] = [
-    [...blankFixed, ...games.map((g) => (g.isMoneyGame ? "MONEY GAME" : "")), "", ""],
+    [...blankFixed, ...games.map((g) => (g.isMoneyGame ? "MONEY GAME" : "")), ...tail("", "")],
     [
       "#",
       "Member",
       "Total\nPoints",
       `Week ${week.weekNumber}\nPoints`,
       ...games.map((_, i) => `Game ${i + 1}`),
-      "Upset",
-      "Pts",
+      ...tail("Upset", "Pts"),
     ],
-    [...blankFixed, ...games.map((g) => teamLabel(g, g.awayTeam)), "", ""],
-    [...blankFixed, ...games.map((g) => teamLabel(g, g.homeTeam)), "", ""],
-    [...blankFixed, ...games.map((g) => teamLabel(g, g.favoriteTeam)), "", ""],
-    [...blankFixed, ...games.map((g) => String(g.spread)), "", ""],
-    [...blankFixed, ...games.map((g) => shortTime(g.kickoff)), "", ""],
-    [...blankFixed, ...games.map((g) => (g.status === "final" && g.winner ? teamLabel(g, g.winner) : "\u2013")), "", ""],
+    [...blankFixed, ...games.map((g) => teamLabel(g, g.awayTeam)), ...tail("", "")],
+    [...blankFixed, ...games.map((g) => teamLabel(g, g.homeTeam)), ...tail("", "")],
+    [...blankFixed, ...games.map((g) => teamLabel(g, g.favoriteTeam)), ...tail("", "")],
+    [...blankFixed, ...games.map((g) => String(g.spread)), ...tail("", "")],
+    [...blankFixed, ...games.map((g) => shortTime(g.kickoff)), ...tail("", "")],
+    [...blankFixed, ...games.map((g) => (g.status === "final" && g.winner ? teamLabel(g, g.winner) : "\u2013")), ...tail("", "")],
   ];
   const HEAD_MONEY_ROW = 0;
   const HEAD_LABEL_ROW = 1;
 
-  type BodyCategory = "away" | "home" | "wasted" | "muted" | "normal" | "upsetWin" | "upsetLoss" | "upsetPush";
+  type BodyCategory = "lock" | "away" | "home" | "wasted" | "muted" | "normal" | "upsetWin" | "upsetLoss" | "upsetPush";
   const bodyFill: Record<BodyCategory, RGB | null> = {
+    lock: COLOR.lockPick,
     away: COLOR.awayPick,
     home: COLOR.homePick,
     wasted: COLOR.wasted,
@@ -160,6 +165,7 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
     upsetPush: null,
   };
   const bodyTextColor: Record<BodyCategory, RGB | null> = {
+    lock: COLOR.text,
     away: COLOR.text,
     home: COLOR.text,
     wasted: COLOR.muted,
@@ -187,12 +193,20 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
         cells.push("\u2014");
         rowMeta.push("muted");
       } else {
-        cells.push(teamLabel(g, pick.selectedTeam));
-        rowMeta.push(pick.selectedTeam === g.awayTeam ? "away" : "home");
+        if (lockWeek && pick.isLock) {
+          // Helvetica has no lock glyph, so the lock is spelled out.
+          cells.push(`${teamLabel(g, pick.selectedTeam)}\n(LOCK)`);
+          rowMeta.push("lock");
+        } else {
+          cells.push(teamLabel(g, pick.selectedTeam));
+          rowMeta.push(pick.selectedTeam === g.awayTeam ? "away" : "home");
+        }
       }
     }
 
-    if (wasted) {
+    if (!showUpset) {
+      // no Upset columns this week
+    } else if (wasted) {
       cells.push("0", "\u2013");
       rowMeta.push("wasted", "wasted");
     } else if (row.upsetPick) {
@@ -213,13 +227,13 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
   });
 
   const foot: (string | number)[][] = [
-    ["", "# Picks", "", "", ...games.map((g) => teamLabel(g, g.awayTeam)), "", ""],
-    ["", "", "", "", ...games.map((g) => consensus[g.id]?.awayCount ?? 0), "", ""],
-    ["", "# Picks", "", "", ...games.map((g) => teamLabel(g, g.homeTeam)), "", ""],
-    ["", "", "", "", ...games.map((g) => consensus[g.id]?.homeCount ?? 0), "", ""],
+    ["", "# Picks", "", "", ...games.map((g) => teamLabel(g, g.awayTeam)), ...tail("", "")],
+    ["", "", "", "", ...games.map((g) => consensus[g.id]?.awayCount ?? 0), ...tail("", "")],
+    ["", "# Picks", "", "", ...games.map((g) => teamLabel(g, g.homeTeam)), ...tail("", "")],
+    ["", "", "", "", ...games.map((g) => consensus[g.id]?.homeCount ?? 0), ...tail("", "")],
   ];
 
-  const lastColIndex = FIXED_COLS + games.length + 1; // Pts column
+  const lastColIndex = FIXED_COLS + games.length + 1; // Pts column (only when the Upset columns are shown)
 
   autoTable(doc, {
     head,
@@ -235,7 +249,7 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
       1: { cellWidth: 70, fontStyle: "bold" },
       2: { cellWidth: 32, halign: "center", fontStyle: "bold" },
       3: { cellWidth: 32, halign: "center", fontStyle: "bold" },
-      [lastColIndex]: { cellWidth: 26, halign: "center" },
+      ...(showUpset ? { [lastColIndex]: { cellWidth: 26, halign: "center" as const } } : {}),
     },
     horizontalPageBreak: true,
     horizontalPageBreakRepeat: [0, 1, 2, 3],
@@ -279,6 +293,12 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
       doc.setFontSize(14);
       doc.setTextColor(...COLOR.heading);
       doc.text(title, 24, 26);
+      if (lockWeek) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8);
+        doc.setTextColor(...COLOR.subheading);
+        doc.text("Lock of the Week picks are shaded amber and marked (LOCK): double points if right, minus the base if wrong.", 24, 52);
+      }
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9);
       doc.setTextColor(...COLOR.subheading);

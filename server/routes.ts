@@ -1,4 +1,4 @@
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import { createServer } from "node:http";
 import type { Server } from "node:http";
 import { storage } from "./storage";
@@ -16,7 +16,7 @@ import {
   gradeCristoBallEntry,
   cristoBallProgress,
 } from "./scoring";
-import { insertWeekSchema, type InsertWeek, insertCristoBallEntrySchema, insertCristoBallResultsSchema, insertCristoBallLockDeadlineSchema } from "@shared/schema";
+import { insertWeekSchema, type InsertWeek, type Week, insertCristoBallEntrySchema, insertCristoBallResultsSchema, insertCristoBallLockDeadlineSchema } from "@shared/schema";
 import { checkGamesForWeek, getLiveScoresForWeek } from "./scores";
 import { autoGradeEnabled, getAutoGradeStatus } from "./auto-grade";
 import { importEspnGamesForWeek } from "./schedule";
@@ -157,7 +157,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const payload = await cached(keys.dashboard(userId, weekId), 10_000, async () => {
       const allGames = await storage.listGamesByWeek(weekId);
       const selectedGames = allGames.filter((g) => g.isSelected);
-      const availableForUpset = allGames.filter((g) => !g.isSelected);
+      // No upset candidates are offered in a week with the bonus pick turned off.
+      const availableForUpset = lockedWeek.upsetPickEnabled === false ? [] : allGames.filter((g) => !g.isSelected);
 
       const myPicks = await storage.listPicksByUser(userId, weekId);
       const myUpsetPick = await storage.getUpsetPick(weekId, userId);
@@ -287,6 +288,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const weekId = Number(req.params.id);
     const week = await storage.getWeek(weekId);
     if (!week) return res.status(404).json({ message: "Week not found" });
+    if (week.upsetPickEnabled === false) {
+      return res.status(400).json({ message: "There is no bonus underdog pick this week" });
+    }
 
     const schema = z.object({ gameId: z.number() });
     const parsed = schema.safeParse(req.body);
@@ -329,6 +333,91 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     invalidate(`dashboard:v1:${req.user!.id}:${weekId}`);
     invalidate(keys.grid(weekId));
     res.json({ upsetPick, potentialPoints: upsetPickPoints(game.spread) });
+  });
+
+  // ---------------- LOCK OF THE WEEK ----------------
+  // Only in weeks with lockOfWeekEnabled. A member marks exactly one of their
+  // saved picks as their lock (double points if right, minus the base if
+  // wrong). Setting, moving or clearing it is allowed only while the week is
+  // open and the game involved (and the game of any existing lock) has not
+  // kicked off, so a lock can't be moved off a game that is going badly.
+  // Changing the team on a locked game does not touch the lock (the pick's
+  // is_lock column is not part of the pick upsert).
+  // Auth, per-member rate limits and ownership (the pick is looked up by the
+  // session's own user id, never one from the request) come from requireAuth.
+  async function checkLockWeek(req: { params: { id?: string } }, res: Response) {
+    const weekId = Number(req.params.id);
+    const week = Number.isInteger(weekId) ? await storage.getWeek(weekId) : undefined;
+    if (!week) {
+      res.status(404).json({ message: "Week not found" });
+      return null;
+    }
+    if (week.lockOfWeekEnabled !== true) {
+      res.status(400).json({ message: "There is no Lock of the Week this week" });
+      return null;
+    }
+    if (week.status !== "open" || Date.now() >= new Date(week.pickDeadline).getTime()) {
+      res.status(403).json({ message: "Picks are locked for this week" });
+      return null;
+    }
+    return week;
+  }
+
+  // The member's current lock game, if any, and whether it has kicked off.
+  async function currentLock(weekId: number, userId: number) {
+    const picks = await storage.listPicksByUser(userId, weekId);
+    const locked = picks.find((p) => p.isLock === true);
+    if (!locked) return null;
+    const game = await storage.getGame(locked.gameId);
+    return { pick: locked, started: !!game && Date.now() >= new Date(game.kickoff).getTime() };
+  }
+
+  app.post("/api/weeks/:id/lock-pick", requireAuth, async (req, res) => {
+    const week = await checkLockWeek(req, res);
+    if (!week) return;
+    const weekId = week.id;
+    const userId = req.user!.id;
+
+    const parsed = z.object({ gameId: z.number().int() }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "gameId is required" });
+
+    const game = await storage.getGame(parsed.data.gameId);
+    if (!game || game.weekId !== weekId || !game.isSelected) {
+      return res.status(400).json({ message: "That game is not part of this week's slate" });
+    }
+    if (Date.now() >= new Date(game.kickoff).getTime()) {
+      return res.status(403).json({ message: "That game has already kicked off, so it can't be your lock" });
+    }
+    const pick = await storage.getPick(game.id, userId);
+    if (!pick) {
+      return res.status(400).json({ message: "Make a pick on this game before locking it" });
+    }
+
+    const existing = await currentLock(weekId, userId);
+    if (existing?.pick.gameId === game.id) return res.json({ lockGameId: game.id });
+    if (existing?.started) {
+      return res.status(403).json({ message: "Your lock's game has already kicked off, so it can't be changed" });
+    }
+
+    await storage.setPickLock(weekId, userId, game.id);
+    invalidate(`dashboard:v1:${userId}:${weekId}`);
+    invalidate(keys.grid(weekId));
+    res.json({ lockGameId: game.id });
+  });
+
+  app.delete("/api/weeks/:id/lock-pick", requireAuth, async (req, res) => {
+    const week = await checkLockWeek(req, res);
+    if (!week) return;
+    const userId = req.user!.id;
+    const existing = await currentLock(week.id, userId);
+    if (!existing) return res.json({ lockGameId: null });
+    if (existing.started) {
+      return res.status(403).json({ message: "Your lock's game has already kicked off, so it can't be changed" });
+    }
+    await storage.setPickLock(week.id, userId, null);
+    invalidate(`dashboard:v1:${userId}:${week.id}`);
+    invalidate(keys.grid(week.id));
+    res.json({ lockGameId: null });
   });
 
   // ---------------- STANDINGS ----------------
@@ -628,10 +717,21 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     }
 
     const grid = members.map((m) => {
-      const picksByGame: Record<number, { selectedTeam: string; isCorrect: boolean | null }> = {};
+      const picksByGame: Record<
+        number,
+        { selectedTeam: string; isCorrect: boolean | null; pointsEarned: number | null; isLock: boolean }
+      > = {};
+      // The grid is only served once picks are locked, so the lock is as
+      // visible as the picks themselves. It is ignored in weeks without the feature.
+      const lockEnabled = week?.lockOfWeekEnabled === true;
       for (const p of weekPicks) {
         if (p.userId === m.id) {
-          picksByGame[p.gameId] = { selectedTeam: p.selectedTeam, isCorrect: p.isCorrect ?? null };
+          picksByGame[p.gameId] = {
+            selectedTeam: p.selectedTeam,
+            isCorrect: p.isCorrect ?? null,
+            pointsEarned: p.pointsEarned ?? null,
+            isLock: lockEnabled && p.isLock === true,
+          };
         }
       }
       const upset = weekUpsetPicks.find((u) => u.userId === m.id) ?? null;
@@ -758,10 +858,27 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       status: z.enum(["setup", "open", "locked", "graded"]).optional(),
       payoutAmount: z.number().min(0).nullable().optional(),
       payoutPaid: z.boolean().optional(),
+      upsetPickEnabled: z.boolean().optional(),
+      lockOfWeekEnabled: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid fields" });
-    let updated = await storage.updateWeek(Number(req.params.id), parsed.data);
+    const weekId = Number(req.params.id);
+    const fields: Partial<Week> = { ...parsed.data };
+
+    const current = await storage.getWeek(weekId);
+    if (!current) return res.status(404).json({ message: "Week not found" });
+    if (parsed.data.lockOfWeekEnabled !== undefined && parsed.data.lockOfWeekEnabled !== (current.lockOfWeekEnabled === true)) {
+      // Grading reads this setting on every run, so changing it after some
+      // picks are graded would silently re-score them differently next time.
+      const graded = (await storage.listPicksByWeek(weekId)).some((p) => p.isCorrect != null);
+      if (graded) {
+        return res.status(409).json({ message: "Lock of the Week can't be turned on or off once this week has graded picks" });
+      }
+      // Money games depend on it too (none in lock weeks): have them redone.
+      fields.moneyGamesAssigned = false;
+    }
+    let updated = await storage.updateWeek(weekId, fields);
     if (!updated) return res.status(404).json({ message: "Week not found" });
     updated = await ensureMoneyGamesAssigned(updated);
     res.json({ week: updated });

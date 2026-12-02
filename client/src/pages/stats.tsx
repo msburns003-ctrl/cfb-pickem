@@ -77,7 +77,8 @@ function WeeklyPointsChart({
         {member.weeks.map((w, i) => {
           const week = data.weeks.find((x) => x.id === w.weekId)!;
           const barH = (w.points / max) * height;
-          const avgH = (week.leagueAverage / max) * height;
+          // Weeks below zero (a lost lock) sit on the baseline; the tooltip has the number.
+          const avgH = Math.max(0, (week.leagueAverage / max) * height);
           return (
             <div
               key={w.weekId}
@@ -263,6 +264,9 @@ export default function StatsPage() {
             <RecordTile label="Against the spread" record={member.ats} testId="tile-ats" />
             <RecordTile label="Straight up" record={member.su} testId="tile-su" />
             <RecordTile label="Money games" record={member.money} testId="tile-money" />
+            {(member.lock?.wins ?? 0) + (member.lock?.losses ?? 0) + (member.lock?.pushes ?? 0) > 0 && (
+              <RecordTile label="Lock of the Week" record={member.lock} testId="tile-lock" />
+            )}
             <StatTile
               label="Upset picks"
               value={recordText(member.upsets)}

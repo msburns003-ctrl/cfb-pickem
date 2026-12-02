@@ -42,7 +42,7 @@ export const fake = {
   listWeeks: async () => [...db.weeks].sort((a, b) => b.seasonYear - a.seasonYear || b.weekNumber - a.weekNumber),
   getWeek: async (id: number) => db.weeks.find((w) => w.id === id),
   createWeek: async (week: Partial<Week>) => {
-    const created = { id: nextId++, moneyGameCount: 2, status: "setup", payoutAmount: null, payoutPaid: false, moneyGamesAssigned: false, ...week } as Week;
+    const created = { id: nextId++, moneyGameCount: 2, status: "setup", payoutAmount: null, payoutPaid: false, moneyGamesAssigned: false, upsetPickEnabled: true, lockOfWeekEnabled: false, ...week } as Week;
     db.weeks.push(created);
     return created;
   },
@@ -72,12 +72,29 @@ export const fake = {
     const ids = gameIdsOfWeek(weekId);
     return db.picks.filter((p) => p.userId === userId && ids.has(p.gameId));
   },
+  getGame: async (id: number) => db.games.find((g) => g.id === id),
+  getPick: async (gameId: number, userId: number) => db.picks.find((p) => p.gameId === gameId && p.userId === userId),
+  // Like the real upsert, only the columns it is given change, so is_lock survives a team change.
+  upsertPick: async (input: { gameId: number; userId: number; selectedTeam: string; submittedAt: string }) => {
+    const existing = db.picks.find((p) => p.gameId === input.gameId && p.userId === input.userId);
+    if (existing) return Object.assign(existing, input);
+    return pick({ id: nextId++, ...input });
+  },
+  setPickLock: async (weekId: number, userId: number, gameId: number | null) => {
+    const ids = gameIdsOfWeek(weekId);
+    for (const p of db.picks) if (p.userId === userId && ids.has(p.gameId)) p.isLock = p.gameId === gameId;
+  },
+  getUpsetPick: async (weekId: number, userId: number) => db.upsets.find((u) => u.weekId === weekId && u.userId === userId),
+  upsertUpsetPick: async (input: Omit<UpsetPick, "id" | "result" | "pointsEarned">) => {
+    const created = { id: nextId++, result: "pending", pointsEarned: 0, ...input } as UpsetPick;
+    db.upsets.push(created);
+    return created;
+  },
   batchUpdatePicks: async (updates: Array<{ id: number } & Partial<Pick>>) => {
     updates.forEach(({ id, ...f }) => update(db.picks, id, f));
   },
 
   listUpsetPicksByWeek: async (weekId: number) => db.upsets.filter((u) => u.weekId === weekId).map((u) => ({ ...u })),
-  getUpsetPick: async (weekId: number, userId: number) => db.upsets.find((u) => u.weekId === weekId && u.userId === userId),
   batchUpdateUpsetPicks: async (updates: Array<{ id: number } & Partial<UpsetPick>>) => {
     updates.forEach(({ id, ...f }) => update(db.upsets, id, f));
   },
@@ -169,7 +186,7 @@ export function game(fields: Partial<Game> & { id: number; weekId: number; awayT
 }
 
 export function pick(fields: Partial<Pick> & { id: number; gameId: number; userId: number; selectedTeam: string }): Pick {
-  const p: Pick = { isCorrect: null, pointsEarned: null, submittedAt: "2026-10-24T12:00:00.000Z", ...fields };
+  const p: Pick = { isCorrect: null, pointsEarned: null, isLock: false, submittedAt: "2026-10-24T12:00:00.000Z", ...fields };
   db.picks.push(p);
   return p;
 }

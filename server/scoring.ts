@@ -22,7 +22,7 @@ import {
   CRISTO_BALL_PLAYOFF_TEAM_POINTS,
   CRISTO_BALL_PLAYOFF_TEAM_COUNT,
 } from "@shared/schema";
-import { outcomeFromScores, coveringTeam, upsetPickPoints } from "@shared/outcome";
+import { outcomeFromScores, coveringTeam, upsetPickPoints, gamePointValue, pickPoints } from "@shared/outcome";
 
 export const ATS_THRESHOLD = 5.5; // spread magnitude above which a pick is ATS instead of straight-up
 
@@ -66,7 +66,9 @@ export async function assignMoneyGames(weekId: number): Promise<void> {
       // Ties go to the earlier-imported game (sortOrder), as before games were
       // listed by kickoff, so list order never changes which game is chosen.
       .sort((a, b) => (splitDiff.get(a.id) ?? 0) - (splitDiff.get(b.id) ?? 0) || a.sortOrder - b.sortOrder)
-      .slice(0, Math.max(0, week.moneyGameCount))
+      // Lock-of-the-Week weeks have no money games: points come only from
+      // each game's value and the lock.
+      .slice(0, week.lockOfWeekEnabled === true ? 0 : Math.max(0, week.moneyGameCount))
       .map((g) => g.id),
   );
   for (const game of selectedGames) {
@@ -112,7 +114,8 @@ export interface GradeCompletedGamesResult {
 
 /**
  * Grades every selected game that's currently marked final — assigning
- * points to correct picks (including the 2x money-game bonus, and grading
+ * points to correct picks (including the 2x money-game bonus and, in weeks
+ * with Lock of the Week on, double points or minus the base for the lock; and grading
  * the bonus upset pick for any now-final game it references) — while
  * leaving games still in progress untouched. Can be called repeatedly as
  * more games finish throughout the week; the week's status only flips to
@@ -136,6 +139,7 @@ export async function gradeCompletedGames(weekId: number): Promise<GradeComplete
   }
 
   const weekPicks = await storage.listPicksByWeek(weekId);
+  const lockWeek = week.lockOfWeekEnabled === true;
 
   // Compute every write in memory first, then send them as a small number of
   // batched database calls (one upsert per table, chunked at 200 rows) instead
@@ -157,7 +161,7 @@ export async function gradeCompletedGames(weekId: number): Promise<GradeComplete
     gameUpdates.push({ id: game.id, winner: result.winner ?? null, atsResult: result.atsResult });
 
     const gamePicks = weekPicks.filter((p) => p.gameId === game.id);
-    const isMoneyGame = game.isMoneyGame;
+    const base = gamePointValue(game);
     for (const pick of gamePicks) {
       let isCorrect: boolean;
       if (result.atsResult === "push") {
@@ -168,7 +172,10 @@ export async function gradeCompletedGames(weekId: number): Promise<GradeComplete
         // ATS: correct if you picked the side that covered
         isCorrect = pick.selectedTeam === coveringTeam(game, result.atsResult);
       }
-      const pointsEarned = isCorrect ? (isMoneyGame ? 2 : 1) : 0;
+      const outcome = result.atsResult === "push" ? "push" : isCorrect ? "win" : "loss";
+      // is_lock is ignored in weeks without the feature, so earlier weeks
+      // grade exactly as before. A lost lock scores below zero.
+      const pointsEarned = pickPoints(base, outcome, lockWeek && pick.isLock === true);
       pickUpdates.push({ id: pick.id, isCorrect, pointsEarned });
     }
   }
@@ -506,6 +513,7 @@ export async function computeSeasonStats(): Promise<SeasonStatsResponse> {
       ats: emptyRecord(),
       su: emptyRecord(),
       money: emptyRecord(),
+      lock: emptyRecord(),
       upsets: { ...emptyRecord(), points: 0 },
       weeks: [],
       weeklyWins: 0,
@@ -538,6 +546,7 @@ export async function computeSeasonStats(): Promise<SeasonStatsResponse> {
       addResult(s.overall, result);
       addResult(game.pickType === "ATS" ? s.ats : s.su, result);
       if (game.isMoneyGame) addResult(s.money, result);
+      if (week.lockOfWeekEnabled === true && p.isLock) addResult(s.lock, result);
       weekPoints.set(p.userId, (weekPoints.get(p.userId) ?? 0) + (p.pointsEarned ?? 0));
       const list = timeline.get(p.userId) ?? [];
       list.push({ kickoff: game.kickoff, gameId: game.id, correct: !!p.isCorrect, push });

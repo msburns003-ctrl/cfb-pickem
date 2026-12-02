@@ -40,6 +40,12 @@ export interface Week {
   payoutAmount: number | null;
   payoutPaid: boolean;
   moneyGamesAssigned: boolean;
+  // Per-week rules. Defaults (upset on, lock off) match how every earlier
+  // week was played, so historical grading never changes. Read these as
+  // `=== false` / `=== true` so a database that hasn't had the migration yet
+  // behaves like the defaults.
+  upsetPickEnabled: boolean;
+  lockOfWeekEnabled: boolean;
 }
 
 export const insertWeekSchema = z.object({
@@ -52,6 +58,8 @@ export const insertWeekSchema = z.object({
   payoutAmount: z.number().nullable().optional(),
   payoutPaid: z.boolean().optional(),
   moneyGamesAssigned: z.boolean().optional(),
+  upsetPickEnabled: z.boolean().optional(),
+  lockOfWeekEnabled: z.boolean().optional(),
 });
 export type InsertWeek = z.infer<typeof insertWeekSchema>;
 
@@ -81,6 +89,10 @@ export interface Game {
   winner: string | null;
   atsResult: AtsResult | null;
   isMoneyGame: boolean;
+  // Per-game base points. Not stored yet (the per-game point values feature
+  // hasn't landed); `gamePointValue` in shared/outcome.ts falls back to the
+  // money-game rule (2, else 1) when this is absent.
+  pointValue?: number | null;
 }
 
 export const insertGameSchema = z.object({
@@ -113,7 +125,10 @@ export interface Pick {
   userId: number;
   selectedTeam: string;
   isCorrect: boolean | null;
-  pointsEarned: number | null;
+  pointsEarned: number | null; // can be negative for a lost Lock of the Week
+  // Lock of the Week: at most one per member per week, only honored when the
+  // week has lockOfWeekEnabled.
+  isLock: boolean;
   submittedAt: string;
 }
 
@@ -327,6 +342,7 @@ export interface MemberSeasonStats {
   ats: PickRecord;
   su: PickRecord;
   money: PickRecord;
+  lock: PickRecord; // Lock of the Week record (only weeks with the feature on)
   upsets: PickRecord & { points: number };
   weeks: MemberWeekStat[];
   weeklyWins: number; // outright top score

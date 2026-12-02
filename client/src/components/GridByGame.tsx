@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatEastern } from "@/lib/time";
 import { livePickStatus, type LivePickStatus } from "@shared/outcome";
-import { Check, Coins, TrendingUp, Trophy, X } from "lucide-react";
+import { Check, Coins, Lock, TrendingUp, Trophy, X } from "lucide-react";
 import type { Game, LiveScore, TeamInfo } from "@shared/schema";
 import type { GridResponse, GridRow } from "@/lib/grid-pdf";
 import { scoreFor, type WeekTally } from "@/lib/projection";
@@ -23,7 +23,7 @@ function pickResult(game: Game, pick: GridRow["picks"][number], score: LiveScore
   return null;
 }
 
-function NameChip({ name, isYou, result }: { name: string; isYou: boolean; result: PickResult }) {
+function NameChip({ name, isYou, result, isLock }: { name: string; isYou: boolean; result: PickResult; isLock?: boolean }) {
   const good = (result?.kind === "official" && result.correct) || (result?.kind === "live" && result.status === "winning");
   const bad = (result?.kind === "official" && !result.correct) || (result?.kind === "live" && result.status === "losing");
   return (
@@ -38,6 +38,7 @@ function NameChip({ name, isYou, result }: { name: string; isYou: boolean; resul
       {result?.kind === "official" && (result.correct ? <Check className="h-3 w-3" aria-label="correct" /> : <X className="h-3 w-3" aria-label="incorrect" />)}
       {name}
       {isYou && " (you)"}
+      {isLock && <Lock className="h-3 w-3 text-amber-600 dark:text-amber-400" aria-label="Lock of the Week" />}
     </span>
   );
 }
@@ -189,6 +190,7 @@ function GameBlock({
                     name={row.name}
                     isYou={row.userId === currentUserId}
                     result={pickResult(game, row.picks[game.id], score)}
+                    isLock={data.week.lockOfWeekEnabled === true && row.picks[game.id]?.isLock === true}
                   />
                 ))}
               </div>
@@ -291,7 +293,7 @@ export function GridByGame({
           teamInfo={teamInfo}
         />
       ))}
-      <UpsetBlock data={data} liveScores={liveScores} currentUserId={currentUserId} />
+      {data.week.upsetPickEnabled !== false && <UpsetBlock data={data} liveScores={liveScores} currentUserId={currentUserId} />}
       {hasUnofficial && (
         <p className="text-xs text-muted-foreground">
           <span className="italic">Italic</span> names are unofficial, based on the current score. Points count once the week is graded.
