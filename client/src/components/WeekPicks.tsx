@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Check, Minus, TrendingUp, X } from "lucide-react";
+import { Check, Lock, Minus, TrendingUp, X } from "lucide-react";
+import { gamePointValue, signedPoints } from "@shared/outcome";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { TeamLogo } from "@/components/TeamLogo";
@@ -21,6 +22,8 @@ export function WeekPicks({ weekId, weekLabel, userId, memberName, isYou }: { we
   const { data, isLoading, error } = useQuery<GridResponse>({ queryKey: [`/api/weeks/${weekId}/grid`] });
   const teamInfo = useTeamInfo(weekId);
   const row = data?.grid.find((r) => r.userId === userId);
+  const lockWeek = data?.week.lockOfWeekEnabled === true;
+  const upsetWeek = data?.week.upsetPickEnabled !== false;
 
   return (
     <div className="rounded-lg border border-card-border bg-card p-4" data-testid="card-week-picks">
@@ -49,7 +52,12 @@ export function WeekPicks({ weekId, weekLabel, userId, memberName, isYou }: { we
                   <div className="truncate text-xs text-muted-foreground">
                     {teamLabel(g.awayTeam, g.awayRank)} @ {teamLabel(g.homeTeam, g.homeRank)}
                     {finalScore(g) && ` · ${finalScore(g)}`}
-                    {g.isMoneyGame && " · money game"}
+                    {g.pointValue != null ? ` · ${g.pointValue} pt${g.pointValue === 1 ? "" : "s"}` : g.isMoneyGame && " · money game"}
+                    {lockWeek && p?.isLock && (
+                      <span className="ml-1 inline-flex items-center gap-0.5 font-medium text-amber-600 dark:text-amber-400" data-testid={`text-week-pick-lock-${g.id}`}>
+                        · <Lock className="h-3 w-3" aria-hidden /> Lock
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 font-medium">
                     {p ? (
@@ -75,7 +83,7 @@ export function WeekPicks({ weekId, weekLabel, userId, memberName, isYou }: { we
                 >
                   {p?.isCorrect === true && (
                     <>
-                      <Check className="h-4 w-4" aria-hidden /> +{g.isMoneyGame ? 2 : 1}
+                      <Check className="h-4 w-4" aria-hidden /> {signedPoints(p.pointsEarned ?? gamePointValue(g))}
                     </>
                   )}
                   {pushed && (
@@ -85,7 +93,7 @@ export function WeekPicks({ weekId, weekLabel, userId, memberName, isYou }: { we
                   )}
                   {p?.isCorrect === false && !pushed && (
                     <>
-                      <X className="h-4 w-4" aria-hidden /> 0
+                      <X className="h-4 w-4" aria-hidden /> {p.pointsEarned != null && p.pointsEarned < 0 ? p.pointsEarned : 0}
                     </>
                   )}
                   {(!p || p.isCorrect == null) && <Minus className="h-4 w-4" aria-label="not graded" />}
@@ -93,6 +101,7 @@ export function WeekPicks({ weekId, weekLabel, userId, memberName, isYou }: { we
               </li>
             );
           })}
+          {upsetWeek && (
           <li className="flex items-center justify-between gap-3 py-2" data-testid="row-week-pick-upset">
             <div className="min-w-0">
               <div className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -136,6 +145,7 @@ export function WeekPicks({ weekId, weekLabel, userId, memberName, isYou }: { we
               </span>
             )}
           </li>
+          )}
         </ul>
       )}
     </div>

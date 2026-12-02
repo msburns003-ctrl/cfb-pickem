@@ -1,6 +1,6 @@
 // In-memory stand-in for server/storage.ts so tests never touch Supabase.
 // Tests mock "../server/storage" with `fake` and fill `db` directly.
-import type { CristoBallEntry, CristoBallResults, Game, Pick, UpsetPick, User, Week } from "@shared/schema";
+import type { CristoBallEntry, CristoBallResults, Game, Pick, Prop, PropPick, UpsetPick, User, Week } from "@shared/schema";
 
 export const db = {
   users: [] as User[],
@@ -8,6 +8,8 @@ export const db = {
   games: [] as Game[],
   picks: [] as Pick[],
   upsets: [] as UpsetPick[],
+  props: [] as Prop[],
+  propPicks: [] as PropPick[],
   cristoBallResults: undefined as CristoBallResults | undefined,
   cristoBallEntries: [] as CristoBallEntry[],
 };
@@ -20,6 +22,8 @@ export function resetDb() {
   db.games = [];
   db.picks = [];
   db.upsets = [];
+  db.props = [];
+  db.propPicks = [];
   db.cristoBallResults = undefined;
   db.cristoBallEntries = [];
 }
@@ -42,7 +46,7 @@ export const fake = {
   listWeeks: async () => [...db.weeks].sort((a, b) => b.seasonYear - a.seasonYear || b.weekNumber - a.weekNumber),
   getWeek: async (id: number) => db.weeks.find((w) => w.id === id),
   createWeek: async (week: Partial<Week>) => {
-    const created = { id: nextId++, moneyGameCount: 2, status: "setup", payoutAmount: null, payoutPaid: false, moneyGamesAssigned: false, ...week } as Week;
+    const created = { id: nextId++, moneyGameCount: 2, status: "setup", payoutAmount: null, payoutPaid: false, moneyGamesAssigned: false, upsetPickEnabled: true, lockOfWeekEnabled: false, propLockTime: null, ...week } as Week;
     db.weeks.push(created);
     return created;
   },
@@ -55,7 +59,7 @@ export const fake = {
       .map((g) => ({ ...g })),
   createGames: async (games: Partial<Game>[]) =>
     games.map((g) => {
-      const created = { id: nextId++, awayScore: null, homeScore: null, winner: null, atsResult: null, isMoneyGame: false, ...g } as Game;
+      const created = { id: nextId++, awayScore: null, homeScore: null, winner: null, atsResult: null, isMoneyGame: false, pointValue: null, ...g } as Game;
       db.games.push(created);
       return created;
     }),
@@ -72,14 +76,56 @@ export const fake = {
     const ids = gameIdsOfWeek(weekId);
     return db.picks.filter((p) => p.userId === userId && ids.has(p.gameId));
   },
+  getGame: async (id: number) => db.games.find((g) => g.id === id),
+  getPick: async (gameId: number, userId: number) => db.picks.find((p) => p.gameId === gameId && p.userId === userId),
+  // Like the real upsert, only the columns it is given change, so is_lock survives a team change.
+  upsertPick: async (input: { gameId: number; userId: number; selectedTeam: string; submittedAt: string }) => {
+    const existing = db.picks.find((p) => p.gameId === input.gameId && p.userId === input.userId);
+    if (existing) return Object.assign(existing, input);
+    return pick({ id: nextId++, ...input });
+  },
+  setPickLock: async (weekId: number, userId: number, gameId: number | null) => {
+    const ids = gameIdsOfWeek(weekId);
+    for (const p of db.picks) if (p.userId === userId && ids.has(p.gameId)) p.isLock = p.gameId === gameId;
+  },
+  getUpsetPick: async (weekId: number, userId: number) => db.upsets.find((u) => u.weekId === weekId && u.userId === userId),
+  upsertUpsetPick: async (input: Omit<UpsetPick, "id" | "result" | "pointsEarned">) => {
+    const created = { id: nextId++, result: "pending", pointsEarned: 0, ...input } as UpsetPick;
+    db.upsets.push(created);
+    return created;
+  },
   batchUpdatePicks: async (updates: Array<{ id: number } & Partial<Pick>>) => {
     updates.forEach(({ id, ...f }) => update(db.picks, id, f));
   },
 
   listUpsetPicksByWeek: async (weekId: number) => db.upsets.filter((u) => u.weekId === weekId).map((u) => ({ ...u })),
-  getUpsetPick: async (weekId: number, userId: number) => db.upsets.find((u) => u.weekId === weekId && u.userId === userId),
   batchUpdateUpsetPicks: async (updates: Array<{ id: number } & Partial<UpsetPick>>) => {
     updates.forEach(({ id, ...f }) => update(db.upsets, id, f));
+  },
+
+  listPropsByWeek: async (weekId: number) => db.props.filter((p) => p.weekId === weekId).sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id).map((p) => ({ ...p })),
+  getProp: async (id: number) => db.props.find((p) => p.id === id),
+  createProp: async (prop: Partial<Prop> & { weekId: number }) => {
+    const created = { id: nextId++, gameId: null, team: null, points: 1, sortOrder: 0, actualValue: null, result: "pending", source: null, ...prop } as Prop;
+    db.props.push(created);
+    return created;
+  },
+  updateProp: async (id: number, fields: Partial<Prop>) => update(db.props, id, fields),
+  deleteProp: async (id: number) => {
+    db.props = db.props.filter((p) => p.id !== id);
+  },
+  listPropPicksByWeek: async (weekId: number) => {
+    const ids = new Set(db.props.filter((p) => p.weekId === weekId).map((p) => p.id));
+    return db.propPicks.filter((pp) => ids.has(pp.propId)).map((pp) => ({ ...pp }));
+  },
+  listPropPicksByProp: async (propId: number) => db.propPicks.filter((pp) => pp.propId === propId).map((pp) => ({ ...pp })),
+  upsertPropPick: async (input: { propId: number; userId: number; selection: "over" | "under"; submittedAt: string }) => {
+    const existing = db.propPicks.find((pp) => pp.propId === input.propId && pp.userId === input.userId);
+    if (existing) return Object.assign(existing, input);
+    return propPick({ id: nextId++, ...input });
+  },
+  batchUpdatePropPicks: async (updates: Array<{ id: number } & Partial<PropPick>>) => {
+    updates.forEach(({ id, ...f }) => update(db.propPicks, id, f));
   },
 
   getCristoBallResults: async () => (db.cristoBallResults ? { ...db.cristoBallResults } : undefined),
@@ -162,6 +208,7 @@ export function game(fields: Partial<Game> & { id: number; weekId: number; awayT
     winner: null,
     atsResult: null,
     isMoneyGame: false,
+    pointValue: null,
     ...fields,
   };
   db.games.push(g);
@@ -169,7 +216,7 @@ export function game(fields: Partial<Game> & { id: number; weekId: number; awayT
 }
 
 export function pick(fields: Partial<Pick> & { id: number; gameId: number; userId: number; selectedTeam: string }): Pick {
-  const p: Pick = { isCorrect: null, pointsEarned: null, submittedAt: "2026-10-24T12:00:00.000Z", ...fields };
+  const p: Pick = { isCorrect: null, pointsEarned: null, isLock: false, submittedAt: "2026-10-24T12:00:00.000Z", ...fields };
   db.picks.push(p);
   return p;
 }
@@ -186,4 +233,28 @@ export function user(fields: Partial<User> & { id: number; name: string }): User
   };
   db.users.push(u);
   return u;
+}
+
+export function prop(fields: Partial<Prop> & { id: number; weekId: number }): Prop {
+  const p: Prop = {
+    gameId: null,
+    playerName: "Arch Manning",
+    team: "Texas",
+    statLabel: "Passing Yards",
+    line: 194.5,
+    points: 1,
+    sortOrder: fields.id,
+    actualValue: null,
+    result: "pending",
+    source: null,
+    ...fields,
+  };
+  db.props.push(p);
+  return p;
+}
+
+export function propPick(fields: Partial<PropPick> & { id: number; propId: number; userId: number; selection: "over" | "under" }): PropPick {
+  const p: PropPick = { isCorrect: null, pointsEarned: null, submittedAt: "2026-12-03T12:00:00.000Z", ...fields };
+  db.propPicks.push(p);
+  return p;
 }

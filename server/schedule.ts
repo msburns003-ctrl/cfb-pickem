@@ -4,7 +4,7 @@
 // =============================================================================
 
 import { storage } from "./storage";
-import { computePickType } from "./scoring";
+import { computePickType, pickTypeAfterSpreadChange } from "./scoring";
 import { dateStrFromDate, fetchEspnScoreboardByDate, findMatchingEvent, FBS_GROUP, type EspnCompetitor, type EspnEvent } from "./scores";
 import type { Game, InsertGame, Week } from "@shared/schema";
 
@@ -175,7 +175,7 @@ export async function importEspnGamesForWeek(weekId: number, prefetched?: Candid
           sourceFixtureId: game.sourceFixtureId ?? c.sourceFixtureId,
           favoriteTeam,
           spread: c.line.spread,
-          pickType: computePickType(c.line.spread),
+          pickType: pickTypeAfterSpreadChange(game, c.line.spread),
           kickoff: c.kickoff,
           broadcast: c.broadcast,
           awayRank,

@@ -82,8 +82,9 @@ export function buildPickReminder(opts: {
 }): string {
   const { week, totalGames, progress, siteUrl } = opts;
   const deadline = formatEastern(week.pickDeadline, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  const wantsUpset = week.upsetPickEnabled !== false; // nobody owes an underdog pick when it's off
   const missing = progress
-    .filter((p) => p.picksSubmitted < totalGames || !p.hasUpsetPick)
+    .filter((p) => p.picksSubmitted < totalGames || (wantsUpset && !p.hasUpsetPick))
     .sort((a, b) => a.name.localeCompare(b.name));
   const lines: string[] = [];
 
@@ -96,7 +97,7 @@ export function buildPickReminder(opts: {
     for (const p of missing) {
       const parts: string[] = [];
       if (p.picksSubmitted < totalGames) parts.push(`${p.picksSubmitted} of ${totalGames} games`);
-      if (!p.hasUpsetPick) parts.push("no underdog");
+      if (wantsUpset && !p.hasUpsetPick) parts.push("no underdog");
       lines.push(`• ${p.name} (${parts.join(", ")})`);
     }
   }

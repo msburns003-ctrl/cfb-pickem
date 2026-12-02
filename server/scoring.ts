@@ -5,6 +5,7 @@ import type {
   Week,
   Pick,
   UpsetPick,
+  Prop,
   CristoBallEntry,
   CristoBallResults,
   CristoBallPointsBreakdown,
@@ -22,12 +23,24 @@ import {
   CRISTO_BALL_PLAYOFF_TEAM_POINTS,
   CRISTO_BALL_PLAYOFF_TEAM_COUNT,
 } from "@shared/schema";
-import { outcomeFromScores, coveringTeam, upsetPickPoints } from "@shared/outcome";
+import { outcomeFromScores, coveringTeam, upsetPickPoints, gamePointValue, pickPoints, propResultFor } from "@shared/outcome";
 
 export const ATS_THRESHOLD = 5.5; // spread magnitude above which a pick is ATS instead of straight-up
 
 export function computePickType(spread: number): "SU" | "ATS" {
   return Math.abs(spread) > ATS_THRESHOLD ? "ATS" : "SU";
+}
+
+/**
+ * Pick type after a game's spread changes (admin edit or ESPN line refresh).
+ * Normally recomputed from the spread, EXCEPT a game that has an explicit point
+ * value and is already ATS keeps ATS: those games are set up by hand (e.g. a
+ * week where every game is against the spread), and a small spread must not
+ * silently flip them back to straight up.
+ */
+export function pickTypeAfterSpreadChange(game: { pickType: "SU" | "ATS"; pointValue?: number | null }, newSpread: number): "SU" | "ATS" {
+  if (game.pointValue != null && game.pickType === "ATS") return "ATS";
+  return computePickType(newSpread);
 }
 
 /**
@@ -45,6 +58,8 @@ export function gradeGameOutcome(game: Game) {
  * absolute difference between the two side pick-counts) and flags them as
  * money games worth 2x points. Reads whatever picks have been submitted at
  * the time it's called, so it must only run once picks are locked in.
+ * Games with an explicit point value are never candidates (and are cleared if
+ * they were flagged): their points come only from that value.
  */
 export async function assignMoneyGames(weekId: number): Promise<void> {
   const week = await storage.getWeek(weekId);
@@ -62,11 +77,14 @@ export async function assignMoneyGames(weekId: number): Promise<void> {
     splitDiff.set(game.id, Math.abs(teamACount - teamBCount));
   }
   const moneyGameIds = new Set(
-    [...selectedGames]
+    selectedGames
+      .filter((g) => g.pointValue == null)
       // Ties go to the earlier-imported game (sortOrder), as before games were
       // listed by kickoff, so list order never changes which game is chosen.
       .sort((a, b) => (splitDiff.get(a.id) ?? 0) - (splitDiff.get(b.id) ?? 0) || a.sortOrder - b.sortOrder)
-      .slice(0, Math.max(0, week.moneyGameCount))
+      // Lock-of-the-Week weeks have no money games: points come only from
+      // each game's value and the lock.
+      .slice(0, week.lockOfWeekEnabled === true ? 0 : Math.max(0, week.moneyGameCount))
       .map((g) => g.id),
   );
   for (const game of selectedGames) {
@@ -112,7 +130,8 @@ export interface GradeCompletedGamesResult {
 
 /**
  * Grades every selected game that's currently marked final — assigning
- * points to correct picks (including the 2x money-game bonus, and grading
+ * points to correct picks (including the 2x money-game bonus and, in weeks
+ * with Lock of the Week on, double points or minus the base for the lock; and grading
  * the bonus upset pick for any now-final game it references) — while
  * leaving games still in progress untouched. Can be called repeatedly as
  * more games finish throughout the week; the week's status only flips to
@@ -136,6 +155,7 @@ export async function gradeCompletedGames(weekId: number): Promise<GradeComplete
   }
 
   const weekPicks = await storage.listPicksByWeek(weekId);
+  const lockWeek = week.lockOfWeekEnabled === true;
 
   // Compute every write in memory first, then send them as a small number of
   // batched database calls (one upsert per table, chunked at 200 rows) instead
@@ -157,7 +177,7 @@ export async function gradeCompletedGames(weekId: number): Promise<GradeComplete
     gameUpdates.push({ id: game.id, winner: result.winner ?? null, atsResult: result.atsResult });
 
     const gamePicks = weekPicks.filter((p) => p.gameId === game.id);
-    const isMoneyGame = game.isMoneyGame;
+    const base = gamePointValue(game);
     for (const pick of gamePicks) {
       let isCorrect: boolean;
       if (result.atsResult === "push") {
@@ -168,7 +188,10 @@ export async function gradeCompletedGames(weekId: number): Promise<GradeComplete
         // ATS: correct if you picked the side that covered
         isCorrect = pick.selectedTeam === coveringTeam(game, result.atsResult);
       }
-      const pointsEarned = isCorrect ? (isMoneyGame ? 2 : 1) : 0;
+      const outcome = result.atsResult === "push" ? "push" : isCorrect ? "win" : "loss";
+      // is_lock is ignored in weeks without the feature, so earlier weeks
+      // grade exactly as before. A lost lock scores below zero.
+      const pointsEarned = pickPoints(base, outcome, lockWeek && pick.isLock === true);
       pickUpdates.push({ id: pick.id, isCorrect, pointsEarned });
     }
   }
@@ -207,6 +230,39 @@ export async function gradeCompletedGames(weekId: number): Promise<GradeComplete
     pendingGameIds: pendingGames.map((g) => g.id),
     weekFullyGraded,
   };
+}
+
+/**
+ * Sets (or, with null, clears) the actual stat for a prop and grades every
+ * pick on it: correct = the prop's points, wrong = 0, push = 0. Safe to run
+ * again after a correction or after the line/points change: every pick is
+ * recomputed from the prop as it stands. Props are graded only here (admin
+ * entry); the week grading routine and auto-grade never touch them, and a
+ * Lock of the Week never applies to a prop.
+ */
+export async function gradeProp(propId: number, actualValue: number | null): Promise<Prop> {
+  const prop = await storage.getProp(propId);
+  if (!prop) throw new Error("Prop not found");
+  const updated = await storage.updateProp(propId, {
+    actualValue,
+    result: actualValue == null ? "pending" : propResultFor(actualValue, prop.line),
+  });
+  await regradePropPicks(updated ?? prop);
+  return updated ?? prop;
+}
+
+/** Recomputes every pick on a prop from its stored result, line and points. */
+export async function regradePropPicks(prop: Prop): Promise<void> {
+  const picks = await storage.listPropPicksByProp(prop.id);
+  await storage.batchUpdatePropPicks(
+    picks.map((pk) =>
+      prop.result === "pending"
+        ? { id: pk.id, isCorrect: null, pointsEarned: null }
+        : prop.result === "push"
+          ? { id: pk.id, isCorrect: false, pointsEarned: 0 }
+          : { id: pk.id, isCorrect: pk.selection === prop.result, pointsEarned: pk.selection === prop.result ? prop.points : 0 },
+    ),
+  );
 }
 
 // Lives in shared/outcome.ts so the live projection uses the same tiers.
@@ -418,6 +474,7 @@ export async function computeStandings(weekIdsFilter?: number[]): Promise<Standi
   for (const week of allWeeks) {
     const weekPicks = await storage.listPicksByWeek(week.id);
     const weekUpsets = await storage.listUpsetPicksByWeek(week.id);
+    const weekPropPicks = await storage.listPropPicksByWeek(week.id);
     for (const pick of weekPicks) {
       if (pick.pointsEarned == null) continue;
       const entry = totals.get(pick.userId);
@@ -430,6 +487,13 @@ export async function computeStandings(weekIdsFilter?: number[]): Promise<Standi
       if (!entry) continue;
       entry.weeklyPoints[week.id] = (entry.weeklyPoints[week.id] ?? 0) + up.pointsEarned;
       entry.total += up.pointsEarned;
+    }
+    for (const pp of weekPropPicks) {
+      if (pp.pointsEarned == null) continue;
+      const entry = totals.get(pp.userId);
+      if (!entry) continue;
+      entry.weeklyPoints[week.id] = (entry.weeklyPoints[week.id] ?? 0) + pp.pointsEarned;
+      entry.total += pp.pointsEarned;
     }
   }
 
@@ -506,7 +570,9 @@ export async function computeSeasonStats(): Promise<SeasonStatsResponse> {
       ats: emptyRecord(),
       su: emptyRecord(),
       money: emptyRecord(),
+      lock: emptyRecord(),
       upsets: { ...emptyRecord(), points: 0 },
+      props: { ...emptyRecord(), points: 0 },
       weeks: [],
       weeklyWins: 0,
       weeklyPushes: 0,
@@ -524,7 +590,10 @@ export async function computeSeasonStats(): Promise<SeasonStatsResponse> {
   for (const week of allWeeks) {
     const picks = (await storage.listPicksByWeek(week.id)).filter((p) => p.isCorrect != null);
     const upsets = (await storage.listUpsetPicksByWeek(week.id)).filter((u) => u.result !== "pending");
-    if (picks.length === 0 && upsets.length === 0) continue; // nothing graded this week
+    const propList = await storage.listPropsByWeek(week.id);
+    const propById = new Map(propList.map((pr) => [pr.id, pr]));
+    const propPicks = (await storage.listPropPicksByWeek(week.id)).filter((pp) => pp.pointsEarned != null);
+    if (picks.length === 0 && upsets.length === 0 && propPicks.length === 0) continue; // nothing graded this week
 
     const games = new Map((await storage.listGamesByWeek(week.id)).map((g) => [g.id, g]));
     const weekPoints = new Map<number, number>(users.map((u) => [u.id, 0]));
@@ -538,10 +607,19 @@ export async function computeSeasonStats(): Promise<SeasonStatsResponse> {
       addResult(s.overall, result);
       addResult(game.pickType === "ATS" ? s.ats : s.su, result);
       if (game.isMoneyGame) addResult(s.money, result);
+      if (week.lockOfWeekEnabled === true && p.isLock) addResult(s.lock, result);
       weekPoints.set(p.userId, (weekPoints.get(p.userId) ?? 0) + (p.pointsEarned ?? 0));
       const list = timeline.get(p.userId) ?? [];
       list.push({ kickoff: game.kickoff, gameId: game.id, correct: !!p.isCorrect, push });
       timeline.set(p.userId, list);
+    }
+    for (const pp of propPicks) {
+      const s = stats.get(pp.userId);
+      const prop = propById.get(pp.propId);
+      if (!s || !prop) continue;
+      addResult(s.props, prop.result === "push" ? "push" : pp.isCorrect ? "win" : "loss");
+      s.props.points += pp.pointsEarned!;
+      weekPoints.set(pp.userId, (weekPoints.get(pp.userId) ?? 0) + pp.pointsEarned!);
     }
     for (const u of upsets) {
       const s = stats.get(u.userId);

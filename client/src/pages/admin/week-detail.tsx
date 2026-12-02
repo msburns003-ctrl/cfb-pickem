@@ -16,6 +16,7 @@ import { useLiveScores } from "@/hooks/use-live-scores";
 import { ArrowLeft, Plus, Trash2, Trophy, DollarSign, RefreshCw, Download, CloudDownload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ShareUpdateCard } from "@/components/ShareUpdateCard";
+import { AdminProps, type AdminProp } from "@/components/AdminProps";
 import { formatEastern, isoToEasternInputValue, easternInputValueToIso } from "@/lib/time";
 import type { GridResponse } from "@/lib/grid-pdf";
 import type { Game, Week } from "@shared/schema";
@@ -26,6 +27,8 @@ interface AdminWeekResponse {
   pickProgress: { userId: number; name: string; picksSubmitted: number; hasUpsetPick: boolean }[];
   ATS_THRESHOLD: number;
   weeklyWinners: { userId: number; name: string; points: number }[];
+  props: AdminProp[];
+  propLockTime: string; // effective: the override if set, else earliest kickoff (capped at the pick deadline)
   autoGrade: {
     enabled: boolean;
     status: { lastRunAt: string; savedScores: number; graded: boolean; error: string | null } | null;
@@ -94,6 +97,8 @@ export default function AdminWeekDetailPage() {
       invalidate();
       queryClient.invalidateQueries({ queryKey: ["/api/weeks"] });
     },
+    onError: (err) =>
+      toast({ title: "Couldn't update the week", description: err instanceof Error ? err.message : undefined, variant: "destructive" }),
   });
 
   const addGameMutation = useMutation({
@@ -122,6 +127,14 @@ export default function AdminWeekDetailPage() {
   const toggleSelectedMutation = useMutation({
     mutationFn: ({ id, isSelected }: { id: number; isSelected: boolean }) => apiRequest("PATCH", `/api/admin/games/${id}`, { isSelected }),
     onSuccess: invalidate,
+  });
+
+  // Per-game point value (blank = default) and SU/ATS.
+  const updateGameMutation = useMutation({
+    mutationFn: ({ id, ...fields }: { id: number; pointValue?: number | null; pickType?: "SU" | "ATS" }) =>
+      apiRequest("PATCH", `/api/admin/games/${id}`, fields),
+    onSuccess: invalidate,
+    onError: (err) => toast({ title: "Couldn't update the game", description: err instanceof Error ? err.message : undefined, variant: "destructive" }),
   });
 
   const deleteGameMutation = useMutation({
@@ -265,6 +278,16 @@ export default function AdminWeekDetailPage() {
         )}
       </div>
 
+      <AdminProps
+        weekId={weekId}
+        props={data.props ?? []}
+        games={data.games}
+        onChanged={() => {
+          invalidate();
+          queryClient.invalidateQueries({ queryKey: [`/api/weeks/${weekId}/dashboard`] });
+        }}
+      />
+
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Week settings</CardTitle>
@@ -280,14 +303,66 @@ export default function AdminWeekDetailPage() {
             />
           </div>
           <div className="flex flex-col gap-1.5">
+            <Label>Props lock time (Eastern Time)</Label>
+            <div className="flex gap-2">
+              <Input
+                type="datetime-local"
+                key={week.propLockTime ?? "default"}
+                defaultValue={isoToEasternInputValue(week.propLockTime ?? data.propLockTime)}
+                onBlur={(e) =>
+                  e.target.value &&
+                  e.target.value !== isoToEasternInputValue(week.propLockTime ?? data.propLockTime) &&
+                  updateWeekMutation.mutate({ propLockTime: easternInputValueToIso(e.target.value) })
+                }
+                data-testid="input-edit-prop-lock"
+              />
+              {week.propLockTime && (
+                <Button type="button" variant="outline" onClick={() => updateWeekMutation.mutate({ propLockTime: null })} data-testid="button-reset-prop-lock">
+                  Reset
+                </Button>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {week.propLockTime ? "Set by you." : "Defaults to the first kickoff of the week."} All props lock together, never later than the pick deadline.
+            </p>
+          </div>
+          <div className="flex flex-col gap-1.5">
             <Label>Money games per week</Label>
             <Input
               type="number"
               min={0}
               defaultValue={week.moneyGameCount}
               onBlur={(e) => updateWeekMutation.mutate({ moneyGameCount: Number(e.target.value) })}
+              disabled={week.lockOfWeekEnabled === true}
               data-testid="input-edit-money-count"
             />
+            {week.lockOfWeekEnabled === true && (
+              <p className="text-xs text-muted-foreground">Lock of the Week weeks have no money games.</p>
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <Switch
+                checked={week.upsetPickEnabled !== false}
+                onCheckedChange={(checked) => updateWeekMutation.mutate({ upsetPickEnabled: checked })}
+                data-testid="switch-upset-pick-enabled"
+              />
+              <Label>Bonus underdog pick</Label>
+            </div>
+            <p className="text-xs text-muted-foreground">Off hides the underdog pick for members this week.</p>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <Switch
+                checked={week.lockOfWeekEnabled === true}
+                onCheckedChange={(checked) => updateWeekMutation.mutate({ lockOfWeekEnabled: checked })}
+                data-testid="switch-lock-of-week-enabled"
+              />
+              <Label>Lock of the Week</Label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Each member locks one pick: double points if right, minus the base if wrong. Turns money games off. Can't be changed once picks are graded.
+            </p>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label>Status</Label>
@@ -496,6 +571,35 @@ export default function AdminWeekDetailPage() {
                     </p>
                   </div>
                   <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto sm:justify-end">
+                    <div className="flex items-center gap-1.5">
+                      <Input
+                        className="h-8 w-16"
+                        type="number"
+                        min={1}
+                        max={10}
+                        placeholder="Pts"
+                        key={`pv-${game.id}-${game.pointValue ?? "default"}`}
+                        defaultValue={game.pointValue ?? ""}
+                        onBlur={(e) => {
+                          const v = e.target.value === "" ? null : Number(e.target.value);
+                          if (v !== (game.pointValue ?? null)) updateGameMutation.mutate({ id: game.id, pointValue: v });
+                        }}
+                        title="Points for a correct pick (1-10). Blank = default (2 for a money game, else 1)."
+                        aria-label="Point value"
+                        data-testid={`input-point-value-${game.id}`}
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 w-14"
+                        onClick={() => updateGameMutation.mutate({ id: game.id, pickType: game.pickType === "ATS" ? "SU" : "ATS" })}
+                        title="Toggle against the spread / straight up"
+                        data-testid={`button-pick-type-${game.id}`}
+                      >
+                        {game.pickType}
+                      </Button>
+                    </div>
                     {game.isSelected && game.isMoneyGame && (
                       <Badge className="gap-1 bg-accent text-accent-foreground" data-testid={`badge-admin-money-${game.id}`}>
                         <DollarSign className="h-3 w-3" /> Money game
@@ -577,7 +681,7 @@ export default function AdminWeekDetailPage() {
                 <span>{p.name}</span>
                 <span className={cn("text-xs font-medium", submissionTextStyles[status])}>
                   {p.picksSubmitted}/{selectedGames.length}
-                  {p.hasUpsetPick ? " +U" : ""}
+                  {week.upsetPickEnabled !== false && p.hasUpsetPick ? " +U" : ""}
                 </span>
               </div>
             );

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatEastern } from "@/lib/time";
 import { livePickStatus, type LivePickStatus } from "@shared/outcome";
-import { Check, Coins, TrendingUp, Trophy, X } from "lucide-react";
+import { Check, Coins, Lock, TrendingUp, Trophy, X } from "lucide-react";
 import type { Game, LiveScore, TeamInfo } from "@shared/schema";
 import type { GridResponse, GridRow } from "@/lib/grid-pdf";
 import { scoreFor, type WeekTally } from "@/lib/projection";
@@ -23,7 +23,7 @@ function pickResult(game: Game, pick: GridRow["picks"][number], score: LiveScore
   return null;
 }
 
-function NameChip({ name, isYou, result }: { name: string; isYou: boolean; result: PickResult }) {
+function NameChip({ name, isYou, result, isLock }: { name: string; isYou: boolean; result: PickResult; isLock?: boolean }) {
   const good = (result?.kind === "official" && result.correct) || (result?.kind === "live" && result.status === "winning");
   const bad = (result?.kind === "official" && !result.correct) || (result?.kind === "live" && result.status === "losing");
   return (
@@ -38,6 +38,7 @@ function NameChip({ name, isYou, result }: { name: string; isYou: boolean; resul
       {result?.kind === "official" && (result.correct ? <Check className="h-3 w-3" aria-label="correct" /> : <X className="h-3 w-3" aria-label="incorrect" />)}
       {name}
       {isYou && " (you)"}
+      {isLock && <Lock className="h-3 w-3 text-amber-600 dark:text-amber-400" aria-label="Lock of the Week" />}
     </span>
   );
 }
@@ -139,7 +140,12 @@ function GameBlock({
           {formatEastern(game.kickoff, { weekday: "short", hour: "numeric", minute: "2-digit" })} ·{" "}
           {game.pickType === "ATS" ? "Against the spread" : "Straight up"}
         </span>
-        {game.isMoneyGame && (
+        {game.pointValue != null && (
+          <Badge variant="outline" className="text-[10px]">
+            {game.pointValue} pt{game.pointValue === 1 ? "" : "s"}
+          </Badge>
+        )}
+        {game.isMoneyGame && game.pointValue == null && (
           <Badge className="gap-1 bg-accent text-[10px] text-accent-foreground">
             <Coins className="h-3 w-3" /> Money game
           </Badge>
@@ -189,6 +195,7 @@ function GameBlock({
                     name={row.name}
                     isYou={row.userId === currentUserId}
                     result={pickResult(game, row.picks[game.id], score)}
+                    isLock={data.week.lockOfWeekEnabled === true && row.picks[game.id]?.isLock === true}
                   />
                 ))}
               </div>
@@ -258,6 +265,55 @@ function UpsetBlock({ data, liveScores, currentUserId }: { data: GridResponse; l
   );
 }
 
+function PropsBlock({ data, currentUserId }: { data: GridResponse; currentUserId: number | undefined }) {
+  const props = data.props ?? [];
+  if (props.length === 0) return null;
+  return (
+    <div className="rounded-lg border border-card-border bg-card p-3" data-testid="card-grid-props">
+      <h2 className="mb-2 text-sm font-semibold">Player props</h2>
+      <div className="flex flex-col gap-2.5">
+        {props.map((pr) => (
+          <div key={pr.id}>
+            <div className="mb-1 text-xs text-muted-foreground">
+              <span className="font-semibold text-foreground">{pr.playerName}</span> · {pr.statLabel} {pr.line}
+              {pr.result !== "pending" && ` · actual ${pr.actualValue}`}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {(["over", "under"] as const).map((side) => (
+                <div key={side}>
+                  <div className="mb-1 text-xs font-medium capitalize">{side}</div>
+                  <div className="flex flex-wrap gap-1">
+                    {data.grid
+                      .filter((row) => row.propPicks?.[pr.id]?.selection === side)
+                      .map((row) => {
+                        const pp = row.propPicks![pr.id];
+                        const decided = pr.result !== "pending" && pr.result !== "push";
+                        return (
+                          <span
+                            key={row.userId}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs",
+                              decided && pp.isCorrect && "border-green-600/30 bg-green-600/10 text-green-700 dark:text-green-400",
+                              decided && pp.isCorrect === false && "border-destructive/30 bg-destructive/10 text-destructive",
+                              row.userId === currentUserId && "font-semibold ring-1 ring-primary",
+                            )}
+                          >
+                            {row.name}
+                            {row.userId === currentUserId && " (you)"}
+                          </span>
+                        );
+                      })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // Phone layout for the picks grid: one card per game listing who picked
 // each side, plus the week's points and upset picks.
 export function GridByGame({
@@ -291,7 +347,8 @@ export function GridByGame({
           teamInfo={teamInfo}
         />
       ))}
-      <UpsetBlock data={data} liveScores={liveScores} currentUserId={currentUserId} />
+      <PropsBlock data={data} currentUserId={currentUserId} />
+      {data.week.upsetPickEnabled !== false && <UpsetBlock data={data} liveScores={liveScores} currentUserId={currentUserId} />}
       {hasUnofficial && (
         <p className="text-xs text-muted-foreground">
           <span className="italic">Italic</span> names are unofficial, based on the current score. Points count once the week is graded.

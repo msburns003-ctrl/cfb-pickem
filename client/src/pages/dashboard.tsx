@@ -4,6 +4,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { GameCard } from "@/components/GameCard";
 import { UpsetPickPanel } from "@/components/UpsetPickPanel";
+import { PlayerProps } from "@/components/PlayerProps";
 import { CountdownTimer } from "@/components/CountdownTimer";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ import { InstallAppBanner } from "@/components/InstallAppCard";
 import { useAuth } from "@/lib/auth";
 import { formatEastern } from "@/lib/time";
 import { Save } from "lucide-react";
-import type { Game, Pick, UpsetPick, Week } from "@shared/schema";
+import type { Game, Pick, Prop, PropPick, PropSelection, UpsetPick, Week } from "@shared/schema";
 
 interface DashboardResponse {
   week: Week;
@@ -28,6 +29,9 @@ interface DashboardResponse {
   availableForUpset: Game[];
   myPicks: Pick[];
   myUpsetPick: UpsetPick | null;
+  props: Prop[];
+  myPropPicks: PropPick[];
+  propLockTime: string; // when every prop in the week locks (ISO)
   deadlinePassed: boolean;
   locked: boolean;
 }
@@ -114,6 +118,7 @@ export default function DashboardPage() {
               selectedTeam: p.selectedTeam,
               isCorrect: null,
               pointsEarned: null,
+              isLock: false,
               submittedAt: nowIso,
             });
           }
@@ -319,6 +324,68 @@ export default function DashboardPage() {
     },
   });
 
+  // Lock of the Week: set, move or clear the one pick marked as your lock.
+  // The server enforces the rules; this just updates the screen right away
+  // and puts it back if the request fails.
+  const lockMutation = useMutation({
+    mutationFn: async (gameId: number | null) => {
+      if (gameId == null) return apiRequest("DELETE", `/api/weeks/${activeWeekId}/lock-pick`);
+      return apiRequest("POST", `/api/weeks/${activeWeekId}/lock-pick`, { gameId });
+    },
+    onMutate: async (gameId) => {
+      const dashKey = [`/api/weeks/${activeWeekId}/dashboard`];
+      await queryClient.cancelQueries({ queryKey: dashKey });
+      const previous = queryClient.getQueryData<DashboardResponse>(dashKey);
+      if (previous) {
+        queryClient.setQueryData<DashboardResponse>(dashKey, {
+          ...previous,
+          myPicks: previous.myPicks.map((p) => ({ ...p, isLock: p.gameId === gameId })),
+        });
+      }
+      return { previous };
+    },
+    onError: (err, _gameId, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData([`/api/weeks/${activeWeekId}/dashboard`], ctx.previous);
+      toast({ title: "Couldn't change your lock", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: [`/api/weeks/${activeWeekId}/dashboard`] });
+    },
+  });
+
+  // Player props save as soon as Over/Under is tapped (changeable until the
+  // props lock). Optimistic, rolled back if the server says no.
+  const propMutation = useMutation({
+    mutationFn: async ({ propId, selection }: { propId: number; selection: PropSelection }) =>
+      apiRequest("POST", `/api/props/${propId}/pick`, { selection }),
+    onMutate: async ({ propId, selection }) => {
+      const dashKey = [`/api/weeks/${activeWeekId}/dashboard`];
+      await queryClient.cancelQueries({ queryKey: dashKey });
+      const previous = queryClient.getQueryData<DashboardResponse>(dashKey);
+      if (previous) {
+        const others = previous.myPropPicks.filter((p) => p.propId !== propId);
+        const existing = previous.myPropPicks.find((p) => p.propId === propId);
+        queryClient.setQueryData<DashboardResponse>(dashKey, {
+          ...previous,
+          myPropPicks: [
+            ...others,
+            existing
+              ? { ...existing, selection }
+              : { id: -Date.now(), propId, userId: user?.id ?? 0, selection, isCorrect: null, pointsEarned: null, submittedAt: new Date().toISOString() },
+          ],
+        });
+      }
+      return { previous };
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData([`/api/weeks/${activeWeekId}/dashboard`], ctx.previous);
+      toast({ title: "Couldn't save your prop pick", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: [`/api/weeks/${activeWeekId}/dashboard`] });
+    },
+  });
+
   const picksByGame = useMemo(() => {
     const map = new Map<number, Pick>();
     data?.myPicks.forEach((p) => map.set(p.gameId, p));
@@ -356,19 +423,29 @@ export default function DashboardPage() {
     return () => window.removeEventListener("beforeunload", handler);
   }, [unsavedCount]);
 
+  const upsetEnabled = data?.week.upsetPickEnabled !== false;
+  const lockEnabled = data?.week.lockOfWeekEnabled === true;
+  const myLockPick = lockEnabled ? data?.myPicks.find((p) => p.isLock) : undefined;
+  // A lock whose game has kicked off is frozen: it can't be moved or cleared.
+  const lockGame = myLockPick ? data?.games.find((g) => g.id === myLockPick.gameId) : undefined;
+  const lockFrozen = !!lockGame && hasKickedOff(lockGame);
+
   const tally = data
     ? tallyWeek(
         data.games,
         Object.fromEntries(data.myPicks.map((p) => [p.gameId, p])),
-        data.myPicks.reduce((sum, p) => sum + (p.pointsEarned ?? 0), 0) + (data.myUpsetPick?.pointsEarned ?? 0),
+        data.myPicks.reduce((sum, p) => sum + (p.pointsEarned ?? 0), 0) +
+          (data.myUpsetPick?.pointsEarned ?? 0) +
+          (data.myPropPicks ?? []).reduce((sum, p) => sum + (p.pointsEarned ?? 0), 0),
         data.myUpsetPick && { ...data.myUpsetPick, game: upsetGame },
         liveScores,
+        lockEnabled,
       )
     : null;
   // Only worth showing once something has started or been graded.
   const showSummary =
     !!tally &&
-    (tally.wins + tally.losses + tally.liveWinning + tally.liveLosing + tally.liveEven > 0 || tally.upsetLive !== null || tally.officialPoints > 0);
+    (tally.wins + tally.losses + tally.liveWinning + tally.liveLosing + tally.liveEven > 0 || tally.upsetLive !== null || tally.officialPoints !== 0);
   // Recap the latest week once it's final, until the next week opens.
   const showRecap = data?.week.status === "graded" && data.week.id === latestVisibleWeek?.id;
   const myStanding = standingsData?.rows.find((r) => r.userId === user?.id);
@@ -416,7 +493,8 @@ export default function DashboardPage() {
             <p className="text-sm text-muted-foreground">
               {submittedCount}/{totalGames} picks saved
               {unsavedCount > 0 && <span className="font-medium text-accent"> · {unsavedCount} unsaved</span>}
-              {data.myUpsetPick ? " · underdog pick in" : " · underdog pick still open"}
+              {upsetEnabled && (data.myUpsetPick ? " · underdog pick in" : " · underdog pick still open")}
+              {lockEnabled && (myLockPick ? " · lock set" : " · no lock yet")}
             </p>
           )}
         </div>
@@ -479,6 +557,17 @@ export default function DashboardPage() {
                   teamInfo={teamInfo}
                   split={split[game.id]}
                   onSelect={(team) => setLocalPicks((prev) => new Map(prev).set(game.id, team))}
+                  lockEnabled={lockEnabled}
+                  canToggleLock={
+                    lockEnabled &&
+                    !weekLocked &&
+                    !kickedOff &&
+                    !lockFrozen &&
+                    !!picksByGame.get(game.id) &&
+                    !unsavedGameIds.includes(game.id)
+                  }
+                  lockPending={lockMutation.isPending}
+                  onToggleLock={() => lockMutation.mutate(picksByGame.get(game.id)?.isLock ? null : game.id)}
                 />
               );
             })}
@@ -503,14 +592,26 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <UpsetPickPanel
-            availableGames={data.availableForUpset}
-            myUpsetPick={data.myUpsetPick}
-            locked={weekLocked}
-            now={now}
-            submitting={upsetMutation.isPending}
-            onSubmit={(gameId) => upsetMutation.mutate(gameId)}
+          <PlayerProps
+            props={data.props ?? []}
+            myPicks={data.myPropPicks ?? []}
+            games={[...data.games, ...data.availableForUpset]}
+            lockTime={data.propLockTime}
+            locked={data.week.status !== "open" || now >= new Date(data.propLockTime).getTime()}
+            pendingPropId={propMutation.isPending ? propMutation.variables?.propId ?? null : null}
+            onPick={(propId, selection) => propMutation.mutate({ propId, selection })}
           />
+
+          {upsetEnabled && (
+            <UpsetPickPanel
+              availableGames={data.availableForUpset}
+              myUpsetPick={data.myUpsetPick}
+              locked={weekLocked}
+              now={now}
+              submitting={upsetMutation.isPending}
+              onSubmit={(gameId) => upsetMutation.mutate(gameId)}
+            />
+          )}
         </>
       )}
     </div>

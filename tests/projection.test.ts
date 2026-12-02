@@ -33,4 +33,19 @@ describe("tallyWeek", () => {
     const trailing = tallyWeek([], {}, 0, upset, { 9: { state: "in", awayScore: 7, homeScore: 10, detail: "" } });
     expect(trailing).toMatchObject({ upsetLive: "losing", projectedPoints: 0 });
   });
+
+  it("projects a lock at double when winning and minus the base when losing", () => {
+    const g = [G(1, { pointValue: 3 }), G(2, { pointValue: 3 }), G(3, { isMoneyGame: true })];
+    const scores = {
+      1: { state: "in" as const, awayScore: 7, homeScore: 14, detail: "" }, // H1 winning
+      2: { state: "in" as const, awayScore: 21, homeScore: 7, detail: "" }, // H2 losing
+      3: { state: "in" as const, awayScore: 21, homeScore: 7, detail: "" }, // H3 losing, not a lock
+    };
+    const winLock = tallyWeek(g, { 1: { selectedTeam: "H1", isCorrect: null, isLock: true } }, 0, null, scores, true);
+    expect(winLock.projectedPoints).toBe(6);
+    const loseLock = tallyWeek(g, { 2: { selectedTeam: "H2", isCorrect: null, isLock: true }, 3: { selectedTeam: "H3", isCorrect: null } }, 1, null, scores, true);
+    expect(loseLock.projectedPoints).toBe(-2); // 1 official - 3 for the losing lock, 0 for a losing normal pick
+    // Ignored when the week has no lock feature.
+    expect(tallyWeek(g, { 1: { selectedTeam: "H1", isCorrect: null, isLock: true } }, 0, null, scores, false).projectedPoints).toBe(3);
+  });
 });

@@ -76,6 +76,8 @@ export default function GridPage() {
       </span>
     );
   };
+  const lockWeek = data?.week.lockOfWeekEnabled === true;
+  const upsetWeek = data?.week.upsetPickEnabled !== false;
   const tallies = new Map<number, WeekTally>(
     (data?.grid ?? []).map((row) => [
       row.userId,
@@ -88,6 +90,7 @@ export default function GridPage() {
           game: data!.upsetGames?.find((g) => g.id === row.upsetPick!.gameId),
         },
         liveScores,
+        lockWeek,
       ),
     ]),
   );
@@ -211,7 +214,11 @@ export default function GridPage() {
                           <span title={`${g.awayTeam} @ ${g.homeTeam}`}>
                             {headerTeam(g.awayTeam, g.awayRank)} @ {headerTeam(g.homeTeam, g.homeRank)}
                           </span>
-                          {g.isMoneyGame && <Badge variant="outline" className="ml-1 text-accent">$</Badge>}
+                          {g.pointValue != null ? (
+                            <Badge variant="outline" className="ml-1">{g.pointValue} pt{g.pointValue === 1 ? "" : "s"}</Badge>
+                          ) : (
+                            g.isMoneyGame && <Badge variant="outline" className="ml-1 text-accent">$</Badge>
+                          )}
                         </div>
                         <div className="mt-0.5 text-[10px] font-normal text-muted-foreground/80">
                           {g.favoriteTeam === g.awayTeam ? "-" : "+"}
@@ -235,11 +242,22 @@ export default function GridPage() {
                         })()}
                       </th>
                     ))}
-                    <th className="px-3 py-2 text-center font-medium whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1">
-                        <TrendingUp className="h-3.5 w-3.5" /> Upset
-                      </span>
-                    </th>
+                    {(data.props ?? []).map((pr) => (
+                      <th key={`prop-${pr.id}`} className="px-3 py-2 text-center font-medium whitespace-nowrap" data-testid={`th-prop-${pr.id}`}>
+                        <div>{pr.playerName}</div>
+                        <div className="mt-0.5 text-[10px] font-normal text-muted-foreground/80">
+                          {pr.statLabel} · {pr.line}
+                          {pr.result !== "pending" && ` · actual ${pr.actualValue}`}
+                        </div>
+                      </th>
+                    ))}
+                    {upsetWeek && (
+                      <th className="px-3 py-2 text-center font-medium whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1">
+                          <TrendingUp className="h-3.5 w-3.5" /> Upset
+                        </span>
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tfoot>
@@ -280,7 +298,10 @@ export default function GridPage() {
                         </td>
                       );
                     })}
-                    <td className="px-3 py-2" />
+                    {(data.props ?? []).map((pr) => (
+                      <td key={`prop-${pr.id}`} className="px-3 py-2" />
+                    ))}
+                    {upsetWeek && <td className="px-3 py-2" />}
                   </tr>
                 </tfoot>
                 <tbody>
@@ -332,10 +353,31 @@ export default function GridPage() {
                             )}
                           >
                             {pick ? teamCell(pick.selectedTeam) : <span className="text-muted-foreground">—</span>}
+                            {lockWeek && pick?.isLock && (
+                              <Lock className="ml-1 inline h-3 w-3 align-middle text-amber-600 dark:text-amber-400" aria-label="Lock of the Week" />
+                            )}
                           </td>
                         );
                       })}
-                      <td
+                      {(data.props ?? []).map((pr) => {
+                        const pp = row.propPicks?.[pr.id];
+                        return (
+                          <td
+                            key={`prop-${pr.id}`}
+                            className={cn(
+                              "px-3 py-2 text-center whitespace-nowrap capitalize",
+                              !pp && "text-muted-foreground",
+                              pr.result === "push" && pp && "text-muted-foreground",
+                              pr.result !== "push" && pp?.isCorrect === true && "font-medium text-green-600 dark:text-green-400",
+                              pr.result !== "push" && pp?.isCorrect === false && "text-destructive/80",
+                            )}
+                            data-testid={`text-grid-prop-${pr.id}-${row.userId}`}
+                          >
+                            {pp ? pp.selection : "—"}
+                          </td>
+                        );
+                      })}
+                      {upsetWeek && <td
                         className={cn(
                           "px-3 py-2 text-center whitespace-nowrap",
                           (!row.upsetPick || row.upsetPick.result === "pending") && "text-muted-foreground",
@@ -364,7 +406,7 @@ export default function GridPage() {
                         ) : (
                           "—"
                         )}
-                      </td>
+                      </td>}
                     </tr>
                   ))}
                 </tbody>
