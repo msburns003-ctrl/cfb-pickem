@@ -65,6 +65,27 @@ export const WEEKLY_NOTE =
   "Weekly stats only cover seasons with weekly data. An outright weekly win means the strictly highest score that week; " +
   "ties for the top score are not counted as wins. A week a player has no score for is a week they did not play.";
 
+export interface TopFiveEntry {
+  place: number;
+  player: string;
+  playerId: number;
+  totalPoints: number;
+}
+
+export interface FinishLeaderRow {
+  player: string;
+  playerId: number;
+  titles: number;
+  top3: number;
+  top5: number;
+  top10: number;
+  seasonsPlayed: number;
+}
+
+export const FINISH_NOTE =
+  "Counts use each season's stored rank, and ties share the place (a rank of 3 counts as a top-3 finish). " +
+  "Only final seasons count: 2020 (no season) and an in-progress season are excluded.";
+
 export type ChampionRow =
   | { year: number; noSeason: true; label: string }
   | {
@@ -75,6 +96,8 @@ export type ChampionRow =
       champions: string[];
       totalPoints: number | null;
       runnerUp: string | null;
+      /** Everyone with a stored rank <= 5 (ties at the cut make this longer than five), ordered by rank then name. */
+      topFive: TopFiveEntry[];
     }
   | { year: number; noSeason?: false; inProgress: true; label: string; leader: string | null; leaderPoints: number | null };
 
@@ -130,6 +153,8 @@ export interface HistoryData {
   note: string;
   champions: ChampionRow[];
   allTime: AllTimeRow[];
+  finishLeaders: FinishLeaderRow[];
+  finishNote: string;
   archive: ArchiveSeason[];
   weeklyRecords: WeeklyRecords;
 }
@@ -168,6 +193,9 @@ export function computeHistory(input: HistoryInput): HistoryData {
       champions: names,
       totalPoints: winners.length ? winners[0].totalPoints : null,
       runnerUp: second.length ? second.map((r) => nameOf(r.playerId)).join(" & ") : null,
+      topFive: rows
+        .filter((r) => r.rank <= 5)
+        .map((r) => ({ place: r.rank, player: nameOf(r.playerId), playerId: r.playerId, totalPoints: r.totalPoints })),
     };
   });
   const current = input.current && !seasonByYear.has(input.current.year) ? input.current : null;
@@ -211,6 +239,23 @@ export function computeHistory(input: HistoryInput): HistoryData {
     }))
     .sort((x, y) => y.careerPoints - x.careerPoints || byName(x.player, y.player));
 
+  // ---- Finish leaderboard (final seasons only; resultsByYear already excludes 2020 and in-progress) ----
+  const fin = new Map<number, FinishLeaderRow>();
+  for (const rows of Array.from(resultsByYear.values())) {
+    for (const r of rows) {
+      const f = fin.get(r.playerId) ?? { player: nameOf(r.playerId), playerId: r.playerId, titles: 0, top3: 0, top5: 0, top10: 0, seasonsPlayed: 0 };
+      f.seasonsPlayed++;
+      if (r.rank <= 1) f.titles++;
+      if (r.rank <= 3) f.top3++;
+      if (r.rank <= 5) f.top5++;
+      if (r.rank <= 10) f.top10++;
+      fin.set(r.playerId, f);
+    }
+  }
+  const finishLeaders = Array.from(fin.values())
+    .filter((f) => f.top10 > 0)
+    .sort((a, b) => b.top3 - a.top3 || b.top5 - a.top5 || b.top10 - a.top10 || b.titles - a.titles || byName(a.player, b.player));
+
   // ---- Archive (newest first) ----
   const archive: ArchiveSeason[] = [...seasons]
     .sort((a, b) => b.seasonYear - a.seasonYear)
@@ -248,7 +293,7 @@ export function computeHistory(input: HistoryInput): HistoryData {
   }
   const weeklyRecords = computeWeeklyRecords(scores);
 
-  return { note: HISTORY_NOTE, champions, allTime, archive, weeklyRecords };
+  return { note: HISTORY_NOTE, champions, allTime, finishLeaders, finishNote: FINISH_NOTE, archive, weeklyRecords };
 }
 
 function computeWeeklyRecords(

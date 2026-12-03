@@ -1,18 +1,18 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Landmark, Trophy, Medal } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import type { AllTimeRow, ArchiveSeason, ChampionRow, WeeklyRecords } from "@shared/history";
+import type { AllTimeRow, ArchiveSeason, ChampionRow, FinishLeaderRow, WeeklyRecords } from "@shared/history";
 
 type HistoryResponse =
   | { available: false }
-  | { available: true; note: string; champions: ChampionRow[]; allTime: AllTimeRow[]; archive: ArchiveSeason[]; weeklyRecords: WeeklyRecords };
+  | { available: true; note: string; champions: ChampionRow[]; allTime: AllTimeRow[]; finishLeaders: FinishLeaderRow[]; finishNote: string; archive: ArchiveSeason[]; weeklyRecords: WeeklyRecords };
 
 const fmt = (n: number | null | undefined, digits = 0) => (n == null ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits }));
 const seasonsText = (years: number[]) => (years.length ? years.join(", ") : "none");
@@ -25,44 +25,157 @@ function Caption({ children, testId }: { children: React.ReactNode; testId?: str
   );
 }
 
-function HallOfFame({ champions }: { champions: ChampionRow[] }) {
+/** Table that never shrinks below its content: it scrolls sideways as a unit, with an edge fade and a hint while more is off-screen. */
+function ScrollTable({ children, testId }: { children: React.ReactNode; testId?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [moreRight, setMoreRight] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => {
+      setOverflows(el.scrollWidth > el.clientWidth + 1);
+      setMoreRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    if (el.firstElementChild) ro?.observe(el.firstElementChild);
+    window.addEventListener("resize", update);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  return (
+    <div className="flex flex-col gap-1" data-testid={testId}>
+      {overflows && (
+        <p className="text-xs text-muted-foreground sm:hidden" data-testid="scroll-hint">
+          {moreRight ? "Swipe or scroll sideways for more →" : "← Scroll back for the rest"}
+        </p>
+      )}
+      <div className="relative rounded-lg border border-card-border bg-card">
+        <div ref={ref} className="overflow-x-auto rounded-lg">
+          <table className="w-full min-w-max caption-bottom text-sm">{children}</table>
+        </div>
+        {moreRight && (
+          <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-8 rounded-r-lg bg-gradient-to-l from-foreground/20 to-transparent" data-testid="scroll-fade" />
+        )}
+      </div>
+    </div>
+  );
+}
+
+const placeLabel = (n: number) => String(n);
+
+function HallOfFame({ champions, finishLeaders, finishNote }: { champions: ChampionRow[]; finishLeaders: FinishLeaderRow[]; finishNote: string }) {
   const rows = [...champions].sort((a, b) => b.year - a.year);
   return (
-    <div className="flex flex-col gap-2" data-testid="history-hall-of-fame">
-      {rows.map((c) => {
-        if ("noSeason" in c && c.noSeason) {
+    <div className="flex flex-col gap-6" data-testid="history-hall-of-fame">
+      <div className="flex flex-col gap-2">
+        {rows.map((c) => {
+          if ("noSeason" in c && c.noSeason) {
+            return (
+              <div key={c.year} className="flex items-center gap-3 rounded-lg border border-dashed border-border px-4 py-3 text-muted-foreground" data-testid={`champion-${c.year}`}>
+                <span className="w-12 font-display font-semibold tabular-nums">{c.year}</span>
+                <span className="text-sm">{c.label}</span>
+              </div>
+            );
+          }
+          if ("inProgress" in c && c.inProgress) {
+            return (
+              <div key={c.year} className="flex items-center gap-3 rounded-lg border border-card-border bg-card px-4 py-3" data-testid={`champion-${c.year}`}>
+                <span className="w-12 font-display font-semibold tabular-nums">{c.year}</span>
+                <Badge variant="secondary">{c.label}</Badge>
+                {c.leader && (
+                  <span className="text-sm text-muted-foreground">
+                    Leader: {c.leader} ({fmt(c.leaderPoints)} pts)
+                  </span>
+                )}
+              </div>
+            );
+          }
+          const ch = c as Extract<ChampionRow, { topFive: unknown }>;
           return (
-            <div key={c.year} className="flex items-center gap-3 rounded-lg border border-dashed border-border px-4 py-3 text-muted-foreground" data-testid={`champion-${c.year}`}>
-              <span className="w-12 font-display font-semibold tabular-nums">{c.year}</span>
-              <span className="text-sm">{c.label}</span>
+            <div key={c.year} className="flex gap-3 rounded-lg border border-card-border bg-card px-4 py-3" data-testid={`champion-${c.year}`}>
+              <span className="w-12 shrink-0 font-display font-semibold tabular-nums">{c.year}</span>
+              <ol className="flex min-w-0 flex-1 flex-col gap-0.5" data-testid={`top-five-${c.year}`}>
+                {ch.topFive.map((t) => (
+                  <li
+                    key={t.playerId}
+                    className={cn(
+                      "flex items-baseline gap-2 text-sm",
+                      t.place === 1 ? "font-semibold" : t.place <= 3 ? "text-foreground/90" : "text-muted-foreground",
+                    )}
+                    data-testid={`top-five-${c.year}-${t.playerId}`}
+                  >
+                    <span className="flex w-5 shrink-0 justify-center tabular-nums">
+                      {t.place === 1 ? <Trophy className="h-4 w-4 text-accent" aria-label="1" /> : placeLabel(t.place)}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate" data-testid={t.place === 1 ? `champion-name-${c.year}` : undefined}>{t.player}</span>
+                    <span className="whitespace-nowrap tabular-nums">{fmt(t.totalPoints)} pts</span>
+                  </li>
+                ))}
+                {ch.topFive.length === 0 && <li className="text-sm text-muted-foreground">No results</li>}
+              </ol>
             </div>
           );
-        }
-        if ("inProgress" in c && c.inProgress) {
-          return (
-            <div key={c.year} className="flex items-center gap-3 rounded-lg border border-card-border bg-card px-4 py-3" data-testid={`champion-${c.year}`}>
-              <span className="w-12 font-display font-semibold tabular-nums">{c.year}</span>
-              <Badge variant="secondary">{c.label}</Badge>
-              {c.leader && (
-                <span className="text-sm text-muted-foreground">
-                  Leader: {c.leader} ({fmt(c.leaderPoints)} pts)
-                </span>
-              )}
-            </div>
-          );
-        }
-        const ch = c as Extract<ChampionRow, { champion: string | null }>;
-        return (
-          <div key={c.year} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-card-border bg-card px-4 py-3" data-testid={`champion-${c.year}`}>
-            <span className="w-12 font-display font-semibold tabular-nums">{c.year}</span>
-            <Trophy className="h-4 w-4 shrink-0 text-accent" aria-hidden />
-            <span className="font-medium" data-testid={`champion-name-${c.year}`}>{ch.champion ?? "—"}</span>
-            <span className="text-sm tabular-nums text-muted-foreground">{fmt(ch.totalPoints)} pts</span>
-            {ch.runnerUp && <span className="w-full pl-[3.75rem] text-xs text-muted-foreground sm:ml-auto sm:w-auto sm:pl-0">Runner-up: {ch.runnerUp}</span>}
-          </div>
-        );
-      })}
+        })}
+      </div>
+      <FinishLeaders rows={finishLeaders} note={finishNote} />
     </div>
+  );
+}
+
+type FinishSort = "top3" | "top5" | "top10" | "titles";
+
+function FinishLeaders({ rows, note }: { rows: FinishLeaderRow[]; note: string }) {
+  const [sort, setSort] = useState<FinishSort | null>(null);
+  const sorted = useMemo(() => {
+    if (!sort) return rows; // server order: top-3, top-5, top-10, titles, name
+    return [...rows].sort((a, b) => b[sort] - a[sort] || b.top3 - a.top3 || b.top5 - a.top5 || b.top10 - a.top10 || b.titles - a.titles || a.player.localeCompare(b.player));
+  }, [rows, sort]);
+  const active = sort ?? "top3";
+  const head = (key: FinishSort, label: string) => (
+    <TableHead className="whitespace-nowrap text-right">
+      <button type="button" onClick={() => setSort(key)} className={cn("font-medium hover:text-foreground", active === key && "text-foreground underline underline-offset-4")} data-testid={`sort-finish-${key}`}>
+        {label}
+      </button>
+    </TableHead>
+  );
+  const num = (n: number, key: FinishSort) => (
+    <TableCell className={cn("whitespace-nowrap text-right tabular-nums", active === key && "font-semibold", n === 0 && "text-muted-foreground")}>{n || "—"}</TableCell>
+  );
+  return (
+    <section className="flex flex-col gap-2" data-testid="history-finish-leaders">
+      <h2 className="font-display text-base font-semibold">Career finishes</h2>
+      <Caption testId="finish-note">{note}</Caption>
+      <ScrollTable testId="finish-table">
+        <TableHeader>
+          <TableRow>
+            <TableHead className="whitespace-nowrap">Player</TableHead>
+            {head("top3", "Top 3")}
+            {head("top5", "Top 5")}
+            {head("top10", "Top 10")}
+            {head("titles", "Titles")}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {sorted.map((r, i) => (
+            <TableRow key={r.playerId} data-testid={`row-finish-${r.playerId}`} className={cn(i < 3 && !sort && r.top3 > 0 && "bg-accent/5")}>
+              <TableCell className="whitespace-nowrap font-medium">{r.player}</TableCell>
+              {num(r.top3, "top3")}
+              {num(r.top5, "top5")}
+              {num(r.top10, "top10")}
+              {num(r.titles, "titles")}
+            </TableRow>
+          ))}
+        </TableBody>
+      </ScrollTable>
+      <Caption>Tap a column heading to sort.</Caption>
+    </section>
   );
 }
 
@@ -75,7 +188,7 @@ function AllTime({ rows, note }: { rows: AllTimeRow[]; note: string }) {
     return [...rows].sort((a, b) => dir * ((a[sort] ?? 99) - (b[sort] ?? 99)) || b.careerPoints - a.careerPoints || a.player.localeCompare(b.player));
   }, [rows, sort]);
   const head = (key: SortKey, label: string) => (
-    <TableHead className="text-right">
+    <TableHead className="whitespace-nowrap text-right">
       <button type="button" onClick={() => setSort(key)} className={cn("font-medium hover:text-foreground", sort === key && "text-foreground underline underline-offset-4")} data-testid={`sort-${key}`}>
         {label}
       </button>
@@ -84,16 +197,15 @@ function AllTime({ rows, note }: { rows: AllTimeRow[]; note: string }) {
   return (
     <div className="flex flex-col gap-3" data-testid="history-all-time">
       <Caption testId="history-note">{note}</Caption>
-      <div className="overflow-x-auto rounded-lg border border-card-border bg-card">
-        <Table>
+      <ScrollTable testId="all-time-table">
           <TableHeader>
             <TableRow>
-              <TableHead>Player</TableHead>
+              <TableHead className="whitespace-nowrap">Player</TableHead>
               {head("titles", "Titles")}
               {head("seasonsPlayed", "Seasons")}
               {head("careerPoints", "Career pts")}
               {head("avgPoints", "Avg pts")}
-              <TableHead className="text-right">Best</TableHead>
+              <TableHead className="whitespace-nowrap text-right">Best</TableHead>
               {head("avgFinish", "Avg finish")}
             </TableRow>
           </TableHeader>
@@ -104,20 +216,19 @@ function AllTime({ rows, note }: { rows: AllTimeRow[]; note: string }) {
                   {r.player}
                   {r.titleYears.length > 0 && <div className="text-xs font-normal text-muted-foreground">{r.titleYears.join(", ")}</div>}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{r.titles || "—"}</TableCell>
-                <TableCell className="text-right tabular-nums">
+                <TableCell className="whitespace-nowrap text-right tabular-nums">{r.titles || "—"}</TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums">
                   {r.seasonsPlayed}
                   {r.partialSeasons > 0 && <span title="Includes partial seasons (withdrawn)"> *</span>}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{fmt(r.careerPoints)}</TableCell>
-                <TableCell className="text-right tabular-nums">{fmt(r.avgPoints, 1)}</TableCell>
-                <TableCell className="text-right tabular-nums">{r.bestFinish ?? "—"}</TableCell>
-                <TableCell className="text-right tabular-nums">{fmt(r.avgFinish, 1)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums">{fmt(r.careerPoints)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums">{fmt(r.avgPoints, 1)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums">{r.bestFinish ?? "—"}</TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums">{fmt(r.avgFinish, 1)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
-        </Table>
-      </div>
+      </ScrollTable>
       <Caption>* includes a partial season (player withdrew). Tap a column heading to sort.</Caption>
     </div>
   );
@@ -147,35 +258,33 @@ function Archive({ archive }: { archive: ArchiveSeason[] }) {
           {season.label}
         </div>
       ) : season ? (
-        <div className="overflow-x-auto rounded-lg border border-card-border bg-card">
-          <Table>
+        <ScrollTable testId="archive-table">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-12">#</TableHead>
                 <TableHead>Player</TableHead>
-                {showSplit && <TableHead className="text-right">Regular</TableHead>}
-                {showSplit && <TableHead className="text-right">Playoff</TableHead>}
-                <TableHead className="text-right">Total</TableHead>
-                {showPayout && <TableHead className="text-right">Payout</TableHead>}
+                <TableHead className="whitespace-nowrap text-right">Total</TableHead>
+                {showSplit && <TableHead className="whitespace-nowrap text-right">Regular</TableHead>}
+                {showSplit && <TableHead className="whitespace-nowrap text-right">Playoff</TableHead>}
+                {showPayout && <TableHead className="whitespace-nowrap text-right">Payout</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {season.standings.map((r, i) => (
                 <TableRow key={`${r.player}-${i}`} data-testid={`row-archive-${season.year}-${i}`}>
-                  <TableCell className="tabular-nums">{r.rank}</TableCell>
+                  <TableCell className="whitespace-nowrap tabular-nums">{r.rank}</TableCell>
                   <TableCell className="whitespace-nowrap font-medium">
                     {r.player}
                     {r.withdrawn && <Badge variant="outline" className="ml-2">withdrew</Badge>}
                   </TableCell>
-                  {showSplit && <TableCell className="text-right tabular-nums">{fmt(r.regular)}</TableCell>}
-                  {showSplit && <TableCell className="text-right tabular-nums">{fmt(r.playoff)}</TableCell>}
-                  <TableCell className="text-right font-medium tabular-nums">{fmt(r.total)}</TableCell>
-                  {showPayout && <TableCell className="text-right tabular-nums">{r.payout != null ? `$${fmt(r.payout, r.payout % 1 ? 2 : 0)}` : "—"}</TableCell>}
+                  <TableCell className="whitespace-nowrap text-right font-medium tabular-nums">{fmt(r.total)}</TableCell>
+                  {showSplit && <TableCell className="whitespace-nowrap text-right tabular-nums">{fmt(r.regular)}</TableCell>}
+                  {showSplit && <TableCell className="whitespace-nowrap text-right tabular-nums">{fmt(r.playoff)}</TableCell>}
+                  {showPayout && <TableCell className="whitespace-nowrap text-right tabular-nums">{r.payout != null ? `$${fmt(r.payout, r.payout % 1 ? 2 : 0)}` : "—"}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>
-          </Table>
-        </div>
+        </ScrollTable>
       ) : null}
     </div>
   );
@@ -293,7 +402,7 @@ export default function HistoryPage() {
           <TabsTrigger value="archive" data-testid="tab-archive">Archive</TabsTrigger>
           <TabsTrigger value="weekly" data-testid="tab-weekly">Weekly</TabsTrigger>
         </TabsList>
-        <TabsContent value="hall" className="mt-0"><HallOfFame champions={data.champions} /></TabsContent>
+        <TabsContent value="hall" className="mt-0"><HallOfFame champions={data.champions} finishLeaders={data.finishLeaders} finishNote={data.finishNote} /></TabsContent>
         <TabsContent value="alltime" className="mt-0"><AllTime rows={data.allTime} note={data.note} /></TabsContent>
         <TabsContent value="archive" className="mt-0"><Archive archive={data.archive} /></TabsContent>
         <TabsContent value="weekly" className="mt-0"><WeeklyRecordsView rec={data.weeklyRecords} /></TabsContent>

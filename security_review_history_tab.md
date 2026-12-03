@@ -22,3 +22,7 @@
 ## Conclusion
 
 One authenticated, read-only endpoint over league-internal historical data. **Cleared to publish after the migration and seed are run by hand.**
+
+## Addendum: top-5 Hall of Fame, career finishes, mobile table scrolling
+
+No new endpoints, tables, writes or secrets. `GET /api/history` (same auth) returns two more derived fields (`topFive` per season, `finishLeaders`/`finishNote`) built from the same historical rows already exposed in the archive; no emails, hashes or user ids are added. Client changes are presentational (a scroll container with a fade and hint); no browser storage is used.
