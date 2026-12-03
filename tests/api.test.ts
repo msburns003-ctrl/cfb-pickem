@@ -154,6 +154,10 @@ describe("history", () => {
     expect(body.champions[0].topFive.map((t: any) => [t.place, t.player])).toEqual([[1, "Former"], [2, "Matt"]]);
     expect(body.finishLeaders[0]).toMatchObject({ player: "Matt", top3: 2, top5: 2, top10: 2, titles: 1 });
     expect(body.finishNote).toMatch(/ties share the place/);
+    expect(body.callouts.reigningChamp).toEqual({ names: ["Matt"], year: 2023, points: 120 });
+    expect(body.callouts.mostTitles).toEqual({ names: ["Former", "Matt"], value: 1 });
+    expect(body.callouts.mostTop5).toEqual({ names: ["Matt"], value: 2 });
+    expect(body.callouts.allTimePoints).toEqual({ names: ["Matt"], value: 210 });
     expect(body.archive[0].year).toBe(2023);
     expect(body.weeklyRecords.weeklyWins).toEqual([{ player: "Matt", wins: 1, seasons: [2023] }]);
     expect(JSON.stringify(body)).not.toMatch(/passwordHash|authToken|email/);
