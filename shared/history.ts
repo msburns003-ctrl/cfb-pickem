@@ -149,12 +149,27 @@ export interface WeeklyRecords {
   note: string;
 }
 
+export interface CalloutLeaders {
+  names: string[];
+  value: number;
+}
+
+/** Highlight stats for the top of the History tab. 2020 and in-progress seasons are excluded. Ties include every name, A–Z. */
+export interface HistoryCallouts {
+  reigningChamp: { names: string[]; year: number; points: number } | null;
+  mostTitles: CalloutLeaders | null;
+  mostTop5: CalloutLeaders | null;
+  mostTop10: CalloutLeaders | null;
+  allTimePoints: CalloutLeaders | null;
+}
+
 export interface HistoryData {
   note: string;
   champions: ChampionRow[];
   allTime: AllTimeRow[];
   finishLeaders: FinishLeaderRow[];
   finishNote: string;
+  callouts: HistoryCallouts;
   archive: ArchiveSeason[];
   weeklyRecords: WeeklyRecords;
 }
@@ -162,7 +177,32 @@ export interface HistoryData {
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const byName = (a: string, b: string) => a.localeCompare(b);
 
+function leadersOf<T>(rows: T[], valueOf: (row: T) => number, nameOf: (row: T) => string): CalloutLeaders | null {
+  if (rows.length === 0) return null;
+  const value = Math.max(...rows.map(valueOf));
+  const names = rows.filter((row) => valueOf(row) === value).map(nameOf).sort(byName);
+  return { names, value };
+}
+
+export function computeCallouts(champions: ChampionRow[], finishLeaders: FinishLeaderRow[], allTime: AllTimeRow[]): HistoryCallouts {
+  // champions is year-ascending; skip COVID and the in-progress year so the latest final season is the reigning title.
+  const completed = champions.filter((c): c is Extract<ChampionRow, { topFive: unknown }> => !("noSeason" in c && c.noSeason) && !("inProgress" in c && c.inProgress));
+  const latest = completed.at(-1);
+  const reigningChamp =
+    latest && latest.champions.length && latest.totalPoints != null
+      ? { names: [...latest.champions].sort(byName), year: latest.year, points: latest.totalPoints }
+      : null;
+  return {
+    reigningChamp,
+    mostTitles: leadersOf(finishLeaders, (f) => f.titles, (f) => f.player),
+    mostTop5: leadersOf(finishLeaders, (f) => f.top5, (f) => f.player),
+    mostTop10: leadersOf(finishLeaders, (f) => f.top10, (f) => f.player),
+    allTimePoints: leadersOf(allTime, (r) => r.careerPoints, (r) => r.player),
+  };
+}
+
 export function computeHistory(input: HistoryInput): HistoryData {
+
   const seasons = [...input.seasons].sort((a, b) => a.seasonYear - b.seasonYear);
   const seasonByYear = new Map(seasons.map((s) => [s.seasonYear, s]));
   const nameById = new Map(input.players.map((p) => [p.id, p.displayName]));
@@ -293,7 +333,7 @@ export function computeHistory(input: HistoryInput): HistoryData {
   }
   const weeklyRecords = computeWeeklyRecords(scores);
 
-  return { note: HISTORY_NOTE, champions, allTime, finishLeaders, finishNote: FINISH_NOTE, archive, weeklyRecords };
+  return { note: HISTORY_NOTE, champions, allTime, finishLeaders, finishNote: FINISH_NOTE, callouts: computeCallouts(champions, finishLeaders, allTime), archive, weeklyRecords };
 }
 
 function computeWeeklyRecords(

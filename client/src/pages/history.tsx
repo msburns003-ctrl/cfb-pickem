@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Landmark, Trophy, Medal } from "lucide-react";
+import { Crown, Landmark, Medal, Star, Trophy, TrendingUp } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,14 +8,73 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import type { AllTimeRow, ArchiveSeason, ChampionRow, FinishLeaderRow, WeeklyRecords } from "@shared/history";
+import type { AllTimeRow, ArchiveSeason, ChampionRow, FinishLeaderRow, HistoryCallouts, WeeklyRecords } from "@shared/history";
 
 type HistoryResponse =
   | { available: false }
-  | { available: true; note: string; champions: ChampionRow[]; allTime: AllTimeRow[]; finishLeaders: FinishLeaderRow[]; finishNote: string; archive: ArchiveSeason[]; weeklyRecords: WeeklyRecords };
+  | { available: true; note: string; champions: ChampionRow[]; allTime: AllTimeRow[]; finishLeaders: FinishLeaderRow[]; finishNote: string; callouts: HistoryCallouts; archive: ArchiveSeason[]; weeklyRecords: WeeklyRecords };
 
 const fmt = (n: number | null | undefined, digits = 0) => (n == null ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits }));
 const seasonsText = (years: number[]) => (years.length ? years.join(", ") : "none");
+
+const namesText = (names: string[]) => names.join(" & ");
+
+function CalloutCard({
+  label,
+  names,
+  detail,
+  testId,
+  icon: Icon,
+  className,
+}: {
+  label: string;
+  names: string[] | null;
+  detail?: string;
+  testId: string;
+  icon: typeof Trophy;
+  className?: string;
+}) {
+  return (
+    <div className={cn("min-w-0 rounded-lg border border-card-border bg-card p-3", className)} data-testid={testId}>
+      <div className="flex items-start gap-1.5 text-xs leading-tight text-muted-foreground">
+        <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden />
+        <span>{label}</span>
+      </div>
+      <div className="mt-1 font-display text-base font-semibold leading-tight sm:text-lg" data-testid={`${testId}-names`}>
+        {names?.length ? namesText(names) : "—"}
+      </div>
+      {detail && (
+        <div className="mt-0.5 text-xs tabular-nums text-muted-foreground" data-testid={`${testId}-detail`}>
+          {detail}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function finishesDetail(stat: { value: number } | null, noun = "finish") {
+  if (!stat) return undefined;
+  const word = stat.value === 1 ? noun : `${noun}es`;
+  return `${fmt(stat.value)} ${word}`;
+}
+
+function HistoryCalloutRow({ callouts }: { callouts: HistoryCallouts }) {
+  const rc = callouts.reigningChamp;
+  const cards = [
+    { key: "reigning", label: "Reigning Champ", names: rc?.names ?? null, detail: rc ? `${rc.year} · ${fmt(rc.points)} pts` : undefined, icon: Trophy },
+    { key: "titles", label: "Most Titles", names: callouts.mostTitles?.names ?? null, detail: callouts.mostTitles ? `${fmt(callouts.mostTitles.value)} ${callouts.mostTitles.value === 1 ? "title" : "titles"}` : undefined, icon: Crown },
+    { key: "top5", label: "Most Top-5 Finishes", names: callouts.mostTop5?.names ?? null, detail: finishesDetail(callouts.mostTop5), icon: Medal },
+    { key: "top10", label: "Most Top-10 Finishes", names: callouts.mostTop10?.names ?? null, detail: finishesDetail(callouts.mostTop10), icon: Star },
+    { key: "points", label: "All-Time Points", names: callouts.allTimePoints?.names ?? null, detail: callouts.allTimePoints ? `${fmt(callouts.allTimePoints.value)} pts` : undefined, icon: TrendingUp },
+  ] as const;
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" data-testid="history-callouts">
+      {cards.map((c) => (
+        <CalloutCard key={c.key} label={c.label} names={c.names} detail={c.detail} testId={`callout-${c.key}`} icon={c.icon} className={c.key === "points" ? "max-sm:col-span-2" : undefined} />
+      ))}
+    </div>
+  );
+}
 
 function Caption({ children, testId }: { children: React.ReactNode; testId?: string }) {
   return (
@@ -370,8 +429,14 @@ export default function HistoryPage() {
 
   if (isLoading || !data) {
     return (
-      <div className="flex flex-col gap-2">
-        {Array.from({ length: 8 }).map((_, i) => (
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-7 w-48" />
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-5">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-20 w-full rounded-lg" />
+          ))}
+        </div>
+        {Array.from({ length: 6 }).map((_, i) => (
           <Skeleton key={i} className="h-10 w-full rounded-md" />
         ))}
       </div>
@@ -395,6 +460,7 @@ export default function HistoryPage() {
       <h1 className="flex items-center gap-2 font-display text-xl font-semibold tracking-tight">
         <Landmark className="h-5 w-5 text-accent" /> League History
       </h1>
+      <HistoryCalloutRow callouts={data.callouts} />
       <Tabs defaultValue="hall" className="flex flex-col gap-4">
         <TabsList className="grid w-full grid-cols-4" data-testid="history-tabs">
           <TabsTrigger value="hall" data-testid="tab-hall">Hall of Fame</TabsTrigger>

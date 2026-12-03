@@ -201,3 +201,59 @@ describe("top five and finish leaders", () => {
     expect(h.finishLeaders.map((f) => f.player)).toEqual(["Amy", "Zed", "Bea"]);
   });
 });
+
+describe("callouts", () => {
+  it("uses the latest final season as reigning champ and skips 2020 and in-progress 2026", () => {
+    const input = base();
+    input.current = { year: 2026, leader: { name: "Cy", points: 50 }, weekly: [] };
+    const { callouts } = computeHistory(input);
+    expect(callouts.reigningChamp).toEqual({ names: ["Ann"], year: 2023, points: 120 });
+    expect(callouts.mostTitles).toEqual({ names: ["Ann"], value: 2 });
+    expect(callouts.allTimePoints).toEqual({ names: ["Ann"], value: 325 });
+    // Ann (1,2,1), Bob (2,1,2), Cy (3,3,3) all have three top-5 and top-10 finishes
+    expect(callouts.mostTop5).toEqual({ names: ["Ann", "Bob", "Cy"], value: 3 });
+    expect(callouts.mostTop10).toEqual({ names: ["Ann", "Bob", "Cy"], value: 3 });
+  });
+
+  it("lists every tied name, A-Z, and does not treat a 2020 or 2026 result as a title or points lead", () => {
+    const input = base();
+    input.players = [P(1, "Zed"), P(2, "Amy"), P(3, "Bea")];
+    input.results = [
+      R(2019, 1, 1, 100), R(2019, 2, 1, 100), R(2019, 3, 3, 10),
+      R(2021, 2, 1, 80), R(2021, 1, 2, 70),
+      R(2020, 3, 1, 999),
+    ];
+    input.seasons = [
+      { seasonYear: 2019, status: "final", hasWeekly: false },
+      { seasonYear: 2020, status: "no_season", hasWeekly: false },
+      { seasonYear: 2021, status: "final", hasWeekly: false },
+    ];
+    input.current = { year: 2026, leader: { name: "Bea", points: 400 }, weekly: [] };
+    input.results.push(R(2026, 3, 1, 400));
+    const { callouts } = computeHistory(input);
+    // latest final season is 2021
+    expect(callouts.reigningChamp).toEqual({ names: ["Amy"], year: 2021, points: 80 });
+    // 2019 was a shared title (Zed & Amy), Amy also won 2021 => Amy 2, Zed 1
+    expect(callouts.mostTitles).toEqual({ names: ["Amy"], value: 2 });
+    // points: Zed 170, Amy 180, Bea 10 (2020/2026 ignored)
+    expect(callouts.allTimePoints).toEqual({ names: ["Amy"], value: 180 });
+  });
+
+  it("shows a shared reigning title and a points tie with every name", () => {
+    const input = base();
+    input.seasons = [
+      { seasonYear: 2019, status: "final", hasWeekly: false },
+      { seasonYear: 2021, status: "final", hasWeekly: false },
+    ];
+    input.results = [R(2019, 1, 1, 100), R(2019, 2, 2, 90), R(2021, 1, 1, 110), R(2021, 2, 1, 110)];
+    const { callouts } = computeHistory(input);
+    expect(callouts.reigningChamp).toEqual({ names: ["Ann", "Bob"], year: 2021, points: 110 });
+    // Ann 210, Bob 200 — no points tie. Force one:
+    input.results = [R(2019, 1, 1, 100), R(2019, 2, 1, 100)];
+    input.seasons = [{ seasonYear: 2019, status: "final", hasWeekly: false }];
+    const tied = computeHistory(input).callouts;
+    expect(tied.reigningChamp).toEqual({ names: ["Ann", "Bob"], year: 2019, points: 100 });
+    expect(tied.mostTitles).toEqual({ names: ["Ann", "Bob"], value: 1 });
+    expect(tied.allTimePoints).toEqual({ names: ["Ann", "Bob"], value: 100 });
+  });
+});
