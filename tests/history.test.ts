@@ -1,0 +1,155 @@
+import { existsSync, readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { computeHistory, NO_SEASON_LABEL, type HistoryInput } from "../shared/history";
+
+const P = (id: number, displayName: string, userId: number | null = null) => ({ id, displayName, userId });
+const R = (seasonYear: number, playerId: number, rank: number, totalPoints: number, withdrawn = false) => ({ seasonYear, playerId, rank, totalPoints, withdrawn });
+const W = (seasonYear: number, weekNumber: number, playerId: number, points: number) => ({ seasonYear, weekNumber, playerId, points });
+
+const base = (): HistoryInput => ({
+  seasons: [
+    { seasonYear: 2021, status: "final", hasWeekly: false },
+    { seasonYear: 2019, status: "final", hasWeekly: false },
+    { seasonYear: 2020, status: "no_season", hasWeekly: false },
+    { seasonYear: 2023, status: "final", hasWeekly: true },
+  ],
+  players: [P(1, "Ann", 10), P(2, "Bob"), P(3, "Cy")],
+  results: [
+    R(2019, 1, 1, 100), R(2019, 2, 2, 90), R(2019, 3, 3, 80),
+    R(2021, 2, 1, 110), R(2021, 1, 2, 105), R(2021, 3, 3, 40, true),
+    R(2023, 1, 1, 120), R(2023, 2, 2, 118), R(2023, 3, 3, 60),
+  ],
+  weekly: [],
+});
+
+describe("champions", () => {
+  it("lists seasons in order, with 2020 as no season and runner-ups", () => {
+    const h = computeHistory(base());
+    expect(h.champions.map((c) => c.year)).toEqual([2019, 2020, 2021, 2023]);
+    expect(h.champions[1]).toEqual({ year: 2020, noSeason: true, label: NO_SEASON_LABEL });
+    expect(h.champions[0]).toMatchObject({ champion: "Ann", totalPoints: 100, runnerUp: "Bob" });
+    expect(h.champions[2]).toMatchObject({ champion: "Bob", runnerUp: "Ann" });
+  });
+
+  it("adds an in-progress row without counting a title, but not when the year is already in history", () => {
+    const input = base();
+    input.current = { year: 2026, leader: { name: "Ann", points: 30 }, weekly: [] };
+    const h = computeHistory(input);
+    expect(h.champions.at(-1)).toMatchObject({ year: 2026, inProgress: true, label: "In progress", leader: "Ann" });
+    expect(h.allTime.find((r) => r.player === "Ann")!.titles).toBe(2);
+    input.current.year = 2023;
+    expect(computeHistory(input).champions.some((c) => "inProgress" in c)).toBe(false);
+  });
+
+  it("shows a shared title as both champions", () => {
+    const input = base();
+    input.results = [R(2019, 1, 1, 100), R(2019, 2, 1, 100), R(2019, 3, 3, 80)];
+    expect(computeHistory(input).champions[0]).toMatchObject({ champion: "Ann & Bob", champions: ["Ann", "Bob"], runnerUp: null });
+  });
+});
+
+describe("all-time", () => {
+  it("totals points, titles and finishes, including partial seasons", () => {
+    const h = computeHistory(base());
+    expect(h.allTime.map((r) => r.player)).toEqual(["Ann", "Bob", "Cy"]);
+    const ann = h.allTime[0];
+    expect(ann).toMatchObject({ seasonsPlayed: 3, titles: 2, titleYears: [2019, 2023], runnerUps: 1, careerPoints: 325, bestFinish: 1, avgFinish: 1.3, isMember: true });
+    expect(ann.avgPoints).toBe(108.3);
+    const cy = h.allTime[2];
+    expect(cy).toMatchObject({ careerPoints: 180, partialSeasons: 1, avgFinish: 3, titles: 0 });
+    expect(h.note).toMatch(/not perfectly comparable/);
+    expect(h.note).toMatch(/Partial seasons/);
+  });
+
+  it("ignores results filed under a no-season year", () => {
+    const input = base();
+    input.results.push(R(2020, 1, 1, 999));
+    expect(computeHistory(input).allTime[0].careerPoints).toBe(325);
+  });
+});
+
+describe("archive", () => {
+  it("has full standings per season, newest first, with no-season label", () => {
+    const h = computeHistory(base());
+    expect(h.archive.map((a) => a.year)).toEqual([2023, 2021, 2020, 2019]);
+    expect(h.archive[1].standings.map((s) => s.player)).toEqual(["Bob", "Ann", "Cy"]);
+    expect(h.archive[1].standings[2].withdrawn).toBe(true);
+    expect(h.archive[2]).toMatchObject({ noSeason: true, label: NO_SEASON_LABEL, standings: [] });
+  });
+});
+
+describe("weekly records", () => {
+  const weekly = (): HistoryInput => {
+    const i = base();
+    i.weekly = [
+      W(2023, 1, 1, 8), W(2023, 1, 2, 6), W(2023, 1, 3, 5),
+      W(2023, 2, 1, 11), W(2023, 2, 2, 7),
+      W(2023, 3, 1, 9), W(2023, 3, 2, 9), // tie for top: no win
+      W(2023, 4, 1, 10), W(2023, 4, 2, 3),
+      W(2023, 5, 2, 12), W(2023, 5, 1, 4), // Bob wins
+      // week 6: only Bob has a row (did not play: Ann) -> no outright win (nobody to beat)
+      W(2023, 6, 2, 13),
+      // data for a season not flagged hasWeekly must be ignored
+      W(2021, 1, 1, 99),
+    ];
+    return i;
+  };
+
+  it("counts outright wins only and reports ties", () => {
+    const rec = computeHistory(weekly()).weeklyRecords;
+    expect(rec.seasonsCovered).toEqual([2023]);
+    expect(rec.weeklyWins).toEqual([{ player: "Ann", wins: 3, seasons: [2023] }, { player: "Bob", wins: 1, seasons: [2023] }]);
+    expect(rec.tiedTopWeeks).toBe(1);
+    expect(rec.note).toMatch(/ties for the top score are not counted/);
+  });
+
+  it("finds streaks within a season and breaks them on ties and gaps", () => {
+    const rec = computeHistory(weekly()).weeklyRecords;
+    expect(rec.streaks).toEqual([{ player: "Ann", season: 2023, length: 2, startWeek: 1, endWeek: 2 }]);
+    const i = weekly();
+    i.weekly.push(W(2023, 8, 1, 9), W(2023, 8, 2, 1), W(2023, 9, 1, 9), W(2023, 9, 2, 1));
+    // weeks 7 missing; Ann wins 8 and 9 => streak 2 starting at 8
+    expect(computeHistory(i).weeklyRecords.streaks.map((s) => `${s.startWeek}-${s.endWeek}`)).toContain("8-9");
+  });
+
+  it("lists best weeks, 10+ weeks, and ignores weeks with no row for a player", () => {
+    const rec = computeHistory(weekly()).weeklyRecords;
+    expect(rec.bestWeeks[0]).toEqual({ player: "Bob", season: 2023, week: 6, points: 13 });
+    expect(rec.bestWeeks).toHaveLength(10);
+    expect(rec.bigWeeks[0]).toEqual({ player: "Ann", count: 2, weeksPlayed: 5, seasons: [2023] });
+    expect(rec.bigWeeks.find((b) => b.player === "Bob")!.count).toBe(2);
+  });
+
+  it("includes live current-season weekly points, linked by user id, labeled by year", () => {
+    const i = weekly();
+    i.current = {
+      year: 2026,
+      weekly: [
+        { weekNumber: 1, name: "Ann", userId: 10, points: 14 },
+        { weekNumber: 1, name: "Zed", userId: 99, points: 5 },
+      ],
+    };
+    const rec = computeHistory(i).weeklyRecords;
+    expect(rec.seasonsCovered).toEqual([2023, 2026]);
+    expect(rec.bestWeeks[0]).toEqual({ player: "Ann", season: 2026, week: 1, points: 14 });
+    expect(rec.weeklyWins.find((w) => w.player === "Ann")!.seasons).toEqual([2023, 2026]);
+  });
+
+  it("is empty when no season has weekly data", () => {
+    const rec = computeHistory(base()).weeklyRecords;
+    expect(rec.seasonsCovered).toEqual([]);
+    expect(rec.bestWeeks).toEqual([]);
+  });
+});
+
+describe("history sql files", () => {
+  const tables = ["historical_seasons", "historical_players", "player_aliases", "historical_results", "historical_weekly_scores"];
+  it("exist, and the migration enables RLS on all five tables", () => {
+    expect(existsSync("script/seed-history.sql")).toBe(true);
+    const migration = readFileSync("supabase_migration_history.sql", "utf8");
+    for (const t of tables) {
+      expect(migration).toContain(`alter table public.${t} enable row level security`);
+    }
+    expect(migration).not.toMatch(/create policy/i);
+  });
+});

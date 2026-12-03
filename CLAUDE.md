@@ -54,6 +54,7 @@ client/src/
   lib/projection.ts     live pick status and projected points
   lib/grid-pdf.ts       weekly grid PDF export
   pages/                dashboard, grid, standings, stats, cristoball, profile, login
+  pages/history.tsx     History tab: Hall of Fame, All-Time, Archive, Weekly records (read-only)
 client/public/          app icons, favicon, web app manifest (home-screen install; no service worker)
   pages/admin/          weeks, week-detail, members, cristoball admin
 server/
@@ -71,6 +72,7 @@ server/
   storage.ts            all Supabase reads/writes
   cache.ts              in-memory response caching
 shared/schema.ts        types and Zod validation shared by client and server
+shared/history.ts       pure History tab computation (champions, all-time, archive, weekly records)
 script/build.ts         production build
 script/seed.ts          one-time admin seed (generates a random temp password)
 supabase_migration.sql  database schema
@@ -78,6 +80,8 @@ supabase_migration_props.sql  standalone, idempotent migration for player props 
 script/seed-week14-props.sql  Week 14 prop lines (hand-run, not run by the app)
 supabase_migration_point_value.sql  standalone, idempotent migration for games.point_value
 script/seed-week14-games.sql  Week 14 game setup: ATS, point values, week settings (hand-run)
+supabase_migration_history.sql  standalone, idempotent migration for the five historical_* / player_aliases tables (run by hand before publishing)
+script/seed-history.sql  2014-2025 history data (hand-run in the Supabase SQL editor; the app never runs it)
 supabase_rls_lockdown.sql  enable RLS and revoke anon access; run by hand only after the secret key is deployed
 add_members.py          bulk member add (prompts for admin credentials)
 security_review_*.md    past security reviews

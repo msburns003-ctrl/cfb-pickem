@@ -116,3 +116,44 @@ describe("league split", () => {
     expect(await res.json()).toEqual({ games: { 10: { awayCount: 1, homeCount: 1, totalPicks: 2 } } });
   });
 });
+
+describe("history", () => {
+  it("requires a session", async () => {
+    expect((await get("/api/history")).status).toBe(401);
+  });
+
+  it("says available:false when the history tables are empty or missing", async () => {
+    const cookie = cookieOf(await login());
+    const body = await (await get("/api/history", cookie)).json();
+    expect(body).toEqual({ available: false });
+  });
+
+  it("returns champions, all-time, archive and weekly records from seed-like data", async () => {
+    const { invalidate } = await import("../server/cache");
+    invalidate("standings:");
+    db.historySeasons.push(
+      { seasonYear: 2019, status: "final", hasWeekly: false },
+      { seasonYear: 2020, status: "no_season", hasWeekly: false },
+      { seasonYear: 2023, status: "final", hasWeekly: true },
+    );
+    db.historyPlayers.push({ id: 1, displayName: "Matt", userId: 1 }, { id: 2, displayName: "Former", userId: null });
+    db.historyResults.push(
+      { seasonYear: 2019, playerId: 2, rank: 1, totalPoints: 100, withdrawn: false },
+      { seasonYear: 2019, playerId: 1, rank: 2, totalPoints: 90, withdrawn: false },
+      { seasonYear: 2023, playerId: 1, rank: 1, totalPoints: 120, withdrawn: false },
+    );
+    db.historyWeekly.push({ seasonYear: 2023, weekNumber: 1, playerId: 1, points: 11 }, { seasonYear: 2023, weekNumber: 1, playerId: 2, points: 7 });
+    const res = await get("/api/history", cookieOf(await login()));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.available).toBe(true);
+    expect(body.champions.map((c: any) => c.year)).toEqual([2019, 2020, 2023]);
+    expect(body.champions[1].label).toBe("No season (COVID)");
+    expect(body.champions[0].champion).toBe("Former");
+    expect(body.allTime[0]).toMatchObject({ player: "Matt", titles: 1, careerPoints: 210 });
+    expect(body.archive[0].year).toBe(2023);
+    expect(body.weeklyRecords.weeklyWins).toEqual([{ player: "Matt", wins: 1, seasons: [2023] }]);
+    expect(JSON.stringify(body)).not.toMatch(/passwordHash|authToken|email/);
+    invalidate("standings:");
+  });
+});
