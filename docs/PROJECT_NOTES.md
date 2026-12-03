@@ -2,15 +2,16 @@
 
 Living notes so a new session (or person) can pick up where the last one left off. `CLAUDE.md` holds the rules; this file holds the state. Update it when something here changes.
 
-_Last updated: December 2, 2026._
+_Last updated: December 2, 2026 (History tab added)._
 
 ## Status
 
 - All work through pull request #21 is merged into `main`. **Pushing to GitHub doesn't update the live site** — it changes only when the commissioner publishes through Perplexity Computer. Check with the commissioner what has been published before assuming something is live.
-- CI (`.github/workflows/ci.yml`) runs type check, 152 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
+- CI (`.github/workflows/ci.yml`) runs type check, 167 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
 
 ## Waiting on the commissioner
 
+- **History tab: run `supabase_migration_history.sql`, then `script/seed-history.sql`, BEFORE publishing** (branch `feature/historical-tab`; both by hand in the Supabase SQL editor, neither has been run). Until then `/api/history` answers `available:false` and the page shows "History is not available yet" (no error). The tables have RLS on and no policies, like the rest; `supabase_rls_lockdown.sql` lists them too.
 - **Run the Lock of the Week migration, then publish** (branch `feature/per-game-point-values`, not pushed yet). The three `alter table ... add column if not exists` statements at the end of `supabase_migration.sql` add `weeks.upset_pick_enabled`, `weeks.lock_of_week_enabled` and `picks.is_lock`. Run them in Supabase before publishing. Then turn on **Lock of the Week** per week in Admin → week → Week settings. New weeks created automatically from the previous one do **not** copy these switches (upset on, lock off): set them each week.
 - **Player props: run `supabase_migration_props.sql`, then `script/seed-week14-props.sql`** (both by hand in the Supabase SQL editor; neither has been run). The first adds `weeks.prop_lock_time` and the `props` / `prop_picks` tables (with RLS on, like `supabase_rls_lockdown.sql`; the lockdown script now lists them too). The seed adds the five Week 14 props (1 point each, FanDuel lines checked Dec 2, 2026 8:30am ET) and looks up the week and games by name; check that every prop found its game (query at the bottom of the file). Week 14's props lock at the earliest selected kickoff (expected Fri Dec 4, 6:00 PM ET, Jacksonville State @ Liberty) unless an admin sets Props lock time on the week page.
 - **Per-game point values: run `supabase_migration_point_value.sql`, then `script/seed-week14-games.sql`** (by hand in the Supabase SQL editor; neither has been run). The first adds nullable `games.point_value` (1-10; null = old rule, 2 for a money game else 1). The seed sets Week 14: every game ATS, `money_game_count` 0, 3 points for Texas @ Georgia, Wake Forest @ Miami, Texas Tech @ Utah and UCLA @ Indiana, 2 points for every other game, upset pick off, Lock of the Week on. It matches games by team names; check the result query at the end (exactly four 3-point games). Until the migration is run, `point_value` doesn't exist, so the app treats every game as the old rule.
@@ -23,6 +24,7 @@ _Last updated: December 2, 2026._
 
 ## Not yet verified against the live site
 
+- **History tab** (`/history`, `shared/history.ts`, `GET /api/history`): tested only with the in-memory fake storage, never against the real tables or seed. After running the SQL and publishing, check the champions list (2020 shows "No season (COVID)"), the all-time table and one archive season against the old sheets. Read-only: no write endpoints or admin UI. The in-progress current season's weekly points come from live standings (graded weeks only) and are skipped silently if that lookup fails.
 - **Geist styling refresh** (branch `claude/geist-styling`): checked only on the login page and an empty dashboard with mocked data. After publishing, look over picks, grid, standings, stats and admin in light and dark mode for any colors that read poorly against the new neutral palette.
 
 ESPN is blocked from the dev environment, so these were tested only with stubbed data. Check them after the first real run:
@@ -63,6 +65,8 @@ ESPN is blocked from the dev environment, so these were tested only with stubbed
 - Local dev writes to the production database. `AUTO_GRADE` is off locally by default; keep it that way.
 
 ## Backlog (ideas, not started)
+
+- **History open items:** (1) 2016-2022 weekly data: add rows to `historical_weekly_scores` and set `historical_seasons.has_weekly = true`; no code or schema change needed, weekly stats are data-driven per season. (2) Finalize 2026 into the history tables after the season (insert the season, players, results and weekly rows by hand; until then 2026 shows as "In progress" and is never counted as a title). (3) Weekly-winner definition: an outright win is the strictly highest score that week, so ties for the top are not counted as wins (the app's own weekly wins treat a tie as a PUSH). Confirm with the commissioner whether ties should count. Career points are not perfectly comparable across years (scoring and field size varied).
 
 - Pick reminders and a “7 of 12 picked” progress bar.
 - Per-device sessions table (revocable logout, hashed tokens).

@@ -2,7 +2,7 @@ import { type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
-import { Trophy, ListChecks, ShieldCheck, LogOut, User, LayoutGrid, Sparkles } from "lucide-react";
+import { Trophy, ListChecks, ShieldCheck, LogOut, User, LayoutGrid, Sparkles, Landmark } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { RefreshButton } from "@/components/RefreshButton";
@@ -29,6 +29,7 @@ const navItems = [
   { href: "/cristoball", label: "Cristo-Ball", icon: Sparkles },
   { href: "/grid", label: "Grid", icon: LayoutGrid },
   { href: "/standings", label: "Standings", icon: Trophy },
+  { href: "/history", label: "History", icon: Landmark },
 ];
 
 // Stats pages live under Standings in the navigation.
@@ -117,13 +118,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors",
+                  "flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors",
                   active ? "text-sidebar-accent-foreground" : "text-sidebar-foreground/60",
                 )}
                 aria-current={active ? "page" : undefined}
                 data-testid={`link-bottom-nav-${item.label.toLowerCase().replace(/\s/g, "-")}`}
               >
-                <span className={cn("rounded-full px-4 py-1", active && "bg-sidebar-accent")}>
+                <span className={cn("rounded-full px-3 py-1", active && "bg-sidebar-accent")}>
                   <Icon className="h-5 w-5" />
                 </span>
                 {item.label}

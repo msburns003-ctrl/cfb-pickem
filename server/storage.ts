@@ -17,6 +17,13 @@ import type {
   CristoBallResults,
   InsertCristoBallResults,
 } from "@shared/schema";
+import type {
+  HistoricalSeason,
+  HistoricalPlayer,
+  PlayerAlias,
+  HistoricalResult,
+  HistoricalWeeklyScore,
+} from "@shared/history";
 import supabase from "./supabase";
 
 // ---------- camelCase <-> snake_case mapping helpers ----------
@@ -71,6 +78,16 @@ function chunk<T>(arr: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
   return out;
+}
+
+// The history tables come from a hand-run migration. Until it has been run
+// they don't exist, and the History tab should say "not available yet"
+// instead of failing.
+function isMissingTable(error: any): boolean {
+  if (!error) return false;
+  if (error.code === "42P01" || error.code === "PGRST205" || error.code === "PGRST200") return true;
+  const text = `${error.message ?? ""} ${error.details ?? ""}`;
+  return /relation .* does not exist|schema cache|could not find the table/i.test(text);
 }
 
 export interface IStorage {
@@ -135,6 +152,13 @@ export interface IStorage {
   upsertCristoBallResults(results: InsertCristoBallResults): Promise<CristoBallResults>;
   markCristoBallGraded(seasonYear: number, gradedAt: string): Promise<CristoBallResults>;
   setCristoBallLockDeadline(seasonYear: number, lockDeadline: string | null): Promise<CristoBallResults>;
+
+  // history (read-only; empty when the tables don't exist yet)
+  listHistoricalSeasons(): Promise<HistoricalSeason[]>;
+  listHistoricalPlayers(): Promise<HistoricalPlayer[]>;
+  listPlayerAliases(): Promise<PlayerAlias[]>;
+  listHistoricalResults(): Promise<HistoricalResult[]>;
+  listHistoricalWeeklyScores(): Promise<HistoricalWeeklyScore[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -699,6 +723,35 @@ export class DatabaseStorage implements IStorage {
   }
 
   // ---------- helpers ----------
+  // ---------- history (read-only) ----------
+  private async listHistoryTable<T>(table: string, orderBy: string, context: string): Promise<T[]> {
+    // PostgREST caps a response at 1000 rows by default, so page through it.
+    const out: Record<string, any>[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await supabase.from(table).select("*").order(orderBy).range(from, from + 999);
+      if (isMissingTable(error)) return [];
+      assertNoError(error, context);
+      out.push(...(data ?? []));
+      if (!data || data.length < 1000) break;
+    }
+    return rowsToCamel<T>(out);
+  }
+  listHistoricalSeasons() {
+    return this.listHistoryTable<HistoricalSeason>("historical_seasons", "season_year", "listHistoricalSeasons");
+  }
+  listHistoricalPlayers() {
+    return this.listHistoryTable<HistoricalPlayer>("historical_players", "id", "listHistoricalPlayers");
+  }
+  listPlayerAliases() {
+    return this.listHistoryTable<PlayerAlias>("player_aliases", "alias", "listPlayerAliases");
+  }
+  listHistoricalResults() {
+    return this.listHistoryTable<HistoricalResult>("historical_results", "id", "listHistoricalResults");
+  }
+  listHistoricalWeeklyScores() {
+    return this.listHistoryTable<HistoricalWeeklyScore>("historical_weekly_scores", "id", "listHistoricalWeeklyScores");
+  }
+
   private async gameIdsForWeek(weekId: number): Promise<number[]> {
     const { data, error } = await supabase.from("games").select("id").eq("week_id", weekId);
     assertNoError(error, "gameIdsForWeek");

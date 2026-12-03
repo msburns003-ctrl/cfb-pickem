@@ -23,6 +23,7 @@ import AdminMembersPage from "@/pages/admin/members";
 import AdminWeekDetailPage from "@/pages/admin/week-detail";
 import CristoBallPage from "@/pages/cristoball";
 import StatsPage from "@/pages/stats";
+import HistoryPage from "@/pages/history";
 import { ForgotPasswordPage, ResetPasswordPage } from "@/pages/password-reset";
 import AdminCristoBallPage from "@/pages/admin/cristoball";
 
@@ -73,6 +74,11 @@ function AppRouter() {
       <Route path="/stats/:id?">
         <Protected>
           <StatsPage />
+        </Protected>
+      </Route>
+      <Route path="/history">
+        <Protected>
+          <HistoryPage />
         </Protected>
       </Route>
       <Route path="/profile">

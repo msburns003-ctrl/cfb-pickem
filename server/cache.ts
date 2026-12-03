@@ -130,6 +130,9 @@ export const keys = {
   consensus: (weekId: number) => `consensus:v1:${weekId}`,
   // Under the standings prefix so grading and admin writes invalidate it too.
   seasonStats: () => "standings:stats:v1",
+  // Also under the standings prefix: grading refreshes the in-progress
+  // season's weekly points. Long TTL otherwise (history rarely changes).
+  history: () => "standings:history:v1",
 } as const;
 
 export const prefixes = {

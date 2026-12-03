@@ -1,5 +1,6 @@
 // In-memory stand-in for server/storage.ts so tests never touch Supabase.
 // Tests mock "../server/storage" with `fake` and fill `db` directly.
+import type { HistoricalPlayer, HistoricalResult, HistoricalSeason, HistoricalWeeklyScore, PlayerAlias } from "@shared/history";
 import type { CristoBallEntry, CristoBallResults, Game, Pick, Prop, PropPick, UpsetPick, User, Week } from "@shared/schema";
 
 export const db = {
@@ -12,6 +13,11 @@ export const db = {
   propPicks: [] as PropPick[],
   cristoBallResults: undefined as CristoBallResults | undefined,
   cristoBallEntries: [] as CristoBallEntry[],
+  historySeasons: [] as HistoricalSeason[],
+  historyPlayers: [] as HistoricalPlayer[],
+  historyAliases: [] as PlayerAlias[],
+  historyResults: [] as HistoricalResult[],
+  historyWeekly: [] as HistoricalWeeklyScore[],
 };
 
 let nextId = 1000;
@@ -26,6 +32,11 @@ export function resetDb() {
   db.propPicks = [];
   db.cristoBallResults = undefined;
   db.cristoBallEntries = [];
+  db.historySeasons = [];
+  db.historyPlayers = [];
+  db.historyAliases = [];
+  db.historyResults = [];
+  db.historyWeekly = [];
 }
 
 function update<T extends { id: number }>(rows: T[], id: number, fields: Partial<T>): T | undefined {
@@ -37,6 +48,12 @@ function update<T extends { id: number }>(rows: T[], id: number, fields: Partial
 const gameIdsOfWeek = (weekId: number) => new Set(db.games.filter((g) => g.weekId === weekId).map((g) => g.id));
 
 export const fake = {
+  listHistoricalSeasons: async () => db.historySeasons.map((r) => ({ ...r })),
+  listHistoricalPlayers: async () => db.historyPlayers.map((r) => ({ ...r })),
+  listPlayerAliases: async () => db.historyAliases.map((r) => ({ ...r })),
+  listHistoricalResults: async () => db.historyResults.map((r) => ({ ...r })),
+  listHistoricalWeeklyScores: async () => db.historyWeekly.map((r) => ({ ...r })),
+
   listUsers: async () => db.users.map((u) => ({ ...u })),
   getUserByEmail: async (email: string) => db.users.find((u) => u.email === email),
   getUserByToken: async (token: string) => db.users.find((u) => !!token && u.authToken === token),

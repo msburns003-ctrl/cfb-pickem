@@ -27,6 +27,7 @@ import { getTeamInfo } from "./teams";
 import { supabaseConnectionStatus } from "./supabase";
 import { clearLoginFailures, lockoutMessage, loginLocked, recordLoginFailure } from "./rate-limit";
 import { passwordResetEnabled, requestPasswordReset, verifyResetToken } from "./password-reset";
+import { computeHistory, type CurrentSeasonInput } from "@shared/history";
 import { z } from "zod";
 import { cached, invalidate, keys, prefixes, cacheStats } from "./cache";
 
@@ -495,6 +496,49 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           .sort((a, b) => b.weekNumber - a.weekNumber)[0] ?? null;
 
       return { rows: rowsWithChange, weeks: gradedWeeks, currentWeek, cristoBall };
+    });
+    res.json(payload);
+  });
+
+  // ---------------- HISTORY ----------------
+  // Read-only. Past seasons come from the historical_* tables (hand-loaded);
+  // the in-progress season contributes its graded weekly points from the live
+  // standings. If the tables don't exist yet, answer available:false.
+  app.get("/api/history", requireAuth, async (_req, res) => {
+    const payload = await cached(keys.history(), 5 * 60_000, async () => {
+      const [seasons, players, results, weekly] = await Promise.all([
+        storage.listHistoricalSeasons(),
+        storage.listHistoricalPlayers(),
+        storage.listHistoricalResults(),
+        storage.listHistoricalWeeklyScores(),
+      ]);
+      if (seasons.length === 0) return { available: false as const };
+
+      // Best effort: a problem here must not take the whole History tab down.
+      let current: CurrentSeasonInput | null = null;
+      try {
+        const weeks = await storage.listWeeks();
+        if (weeks.length > 0) {
+          const year = Math.max(...weeks.map((w) => w.seasonYear));
+          const weekNumberById = new Map(weeks.filter((w) => w.seasonYear === year && w.status === "graded").map((w) => [w.id, w.weekNumber]));
+          const rows = await computeStandings();
+          const top = rows.find((r) => r.rank === 1 && r.totalPoints > 0);
+          current = {
+            year,
+            leader: top ? { name: top.name, points: top.totalPoints } : null,
+            weekly: rows.flatMap((r) =>
+              Object.entries(r.weeklyPoints).flatMap(([weekId, points]) => {
+                const weekNumber = weekNumberById.get(Number(weekId));
+                return weekNumber == null ? [] : [{ weekNumber, name: r.name, userId: r.userId, points }];
+              }),
+            ),
+          };
+        }
+      } catch (err) {
+        console.error("history: skipping current-season weekly points", err instanceof Error ? err.message : err);
+      }
+
+      return { available: true as const, ...computeHistory({ seasons, players, results, weekly, current }) };
     });
     res.json(payload);
   });
