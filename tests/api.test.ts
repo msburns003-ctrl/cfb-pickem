@@ -151,6 +151,9 @@ describe("history", () => {
     expect(body.champions[1].label).toBe("No season (COVID)");
     expect(body.champions[0].champion).toBe("Former");
     expect(body.allTime[0]).toMatchObject({ player: "Matt", titles: 1, careerPoints: 210 });
+    expect(body.champions[0].topFive.map((t: any) => [t.place, t.player])).toEqual([[1, "Former"], [2, "Matt"]]);
+    expect(body.finishLeaders[0]).toMatchObject({ player: "Matt", top3: 2, top5: 2, top10: 2, titles: 1 });
+    expect(body.finishNote).toMatch(/ties share the place/);
     expect(body.archive[0].year).toBe(2023);
     expect(body.weeklyRecords.weeklyWins).toEqual([{ player: "Matt", wins: 1, seasons: [2023] }]);
     expect(JSON.stringify(body)).not.toMatch(/passwordHash|authToken|email/);

@@ -153,3 +153,51 @@ describe("history sql files", () => {
     expect(migration).not.toMatch(/create policy/i);
   });
 });
+
+describe("top five and finish leaders", () => {
+  it("lists the top five per season, including ties at the cut, and skips 2020 and in-progress", () => {
+    const input = base();
+    input.players = [P(1, "Ann"), P(2, "Bob"), P(3, "Cy"), P(4, "Di"), P(5, "Ed"), P(6, "Flo"), P(7, "Gus")];
+    input.results = [
+      R(2019, 1, 1, 100), R(2019, 2, 2, 90), R(2019, 3, 3, 80), R(2019, 4, 3, 80), R(2019, 5, 5, 70), R(2019, 6, 5, 70), R(2019, 7, 7, 60),
+    ];
+    input.current = { year: 2026, leader: { name: "Ann", points: 30 }, weekly: [] };
+    const h = computeHistory(input);
+    const y = h.champions.find((c) => c.year === 2019) as any;
+    expect(y.topFive.map((t: any) => [t.place, t.player, t.totalPoints])).toEqual([
+      [1, "Ann", 100], [2, "Bob", 90], [3, "Cy", 80], [3, "Di", 80], [5, "Ed", 70], [5, "Flo", 70],
+    ]);
+    expect(h.champions.find((c) => c.year === 2020)).toEqual({ year: 2020, noSeason: true, label: NO_SEASON_LABEL });
+    expect("topFive" in h.champions.find((c) => c.year === 2026)!).toBe(false);
+  });
+
+  it("counts top 3/5/10 by stored rank, excludes 2020 and 2026, and sorts by the default order", () => {
+    const input = base();
+    input.players = [P(1, "Ann"), P(2, "Bob"), P(3, "Cy"), P(4, "Di")];
+    input.results = [
+      R(2019, 1, 1, 100), R(2019, 2, 3, 90), R(2019, 3, 3, 90), R(2019, 4, 9, 10),
+      R(2021, 1, 4, 50), R(2021, 2, 1, 60), R(2021, 3, 6, 40), R(2021, 4, 11, 5),
+      R(2020, 4, 1, 999), // ignored: no season
+    ];
+    input.current = { year: 2026, leader: { name: "Di", points: 99 }, weekly: [] };
+    input.results.push(R(2026, 4, 1, 99)); // ignored: 2026 has no final season row
+    const h = computeHistory(input);
+    expect(h.finishLeaders.map((f) => [f.player, f.top3, f.top5, f.top10, f.titles])).toEqual([
+      ["Bob", 2, 2, 2, 1], // top3 2, top5 2, top10 2, title 1
+      ["Ann", 1, 2, 2, 1],
+      ["Cy", 1, 1, 2, 0],
+      ["Di", 0, 0, 1, 0],
+    ]);
+    expect(h.finishNote).toMatch(/ties share the place/);
+    expect(h.finishNote).toMatch(/2020/);
+  });
+
+  it("breaks full ties by titles then name", () => {
+    const input = base();
+    input.players = [P(1, "Zed"), P(2, "Amy"), P(3, "Bea")];
+    input.results = [R(2019, 1, 1, 10), R(2019, 2, 3, 9), R(2019, 3, 3, 9), R(2021, 1, 3, 1), R(2021, 2, 1, 2), R(2021, 3, 2, 1)];
+    const h = computeHistory(input);
+    // all have top3 = 2; titles: Zed 1, Amy 1, Bea 0 -> Amy, Zed, Bea
+    expect(h.finishLeaders.map((f) => f.player)).toEqual(["Amy", "Zed", "Bea"]);
+  });
+});
