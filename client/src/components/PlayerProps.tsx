@@ -3,31 +3,43 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatEastern } from "@/lib/time";
 import { CountdownTimer } from "@/components/CountdownTimer";
-import { Check, Minus, User, X } from "lucide-react";
+import { Check, Lock, Minus, User, X } from "lucide-react";
 import type { Game, Prop, PropPick, PropSelection } from "@shared/schema";
 
-// Over/Under picks on player stat lines. Every prop in the week locks
-// together at one time (the server's effective prop lock time).
+// Over/Under picks on player stat lines. Each prop locks on its own at its
+// game's kickoff, capped by the week (the server sends each prop's lockTime;
+// the server also enforces it). A locked prop is read-only.
 export function PlayerProps({
   props,
   myPicks,
   games,
-  lockTime,
-  locked,
+  fallbackLockTime,
+  weekClosed,
+  now,
   pendingPropId,
   onPick,
 }: {
-  props: Prop[];
+  props: (Prop & { lockTime?: string })[];
   myPicks: PropPick[];
   games: Game[];
-  lockTime: string;
-  locked: boolean;
+  fallbackLockTime: string;
+  weekClosed: boolean;
+  now: number;
   pendingPropId: number | null;
   onPick: (propId: number, selection: PropSelection) => void;
 }) {
   if (props.length === 0) return null;
   const mine = new Map(myPicks.map((p) => [p.propId, p]));
   const gameById = new Map(games.map((g) => [g.id, g]));
+  const lockOf = (prop: { lockTime?: string }) => prop.lockTime ?? fallbackLockTime;
+  const isLocked = (prop: { lockTime?: string }) => weekClosed || now >= new Date(lockOf(prop)).getTime();
+  const allLocked = props.every(isLocked);
+  // The next prop to lock, for the header countdown.
+  const nextLock = props
+    .filter((p) => !isLocked(p))
+    .map(lockOf)
+    .sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0];
+  const fmt = (iso: string) => formatEastern(iso, { weekday: "short", hour: "numeric", minute: "2-digit" });
 
   return (
     <section className="flex flex-col gap-3" data-testid="section-player-props">
@@ -36,12 +48,11 @@ export function PlayerProps({
           <User className="h-4 w-4" aria-hidden /> Player Props
         </h2>
         <span className="text-xs text-muted-foreground" data-testid="text-props-lock">
-          {locked ? (
+          {allLocked || !nextLock ? (
             "Props are locked"
           ) : (
             <>
-              All props lock in <CountdownTimer deadline={lockTime} /> (
-              {formatEastern(lockTime, { weekday: "short", hour: "numeric", minute: "2-digit" })})
+              Each prop locks at its game's kickoff. Next lock in <CountdownTimer deadline={nextLock} /> ({fmt(nextLock)})
             </>
           )}
         </span>
@@ -51,6 +62,7 @@ export function PlayerProps({
         const game = prop.gameId != null ? gameById.get(prop.gameId) : undefined;
         const graded = prop.result !== "pending" && pick?.pointsEarned != null;
         const pushed = prop.result === "push";
+        const locked = isLocked(prop);
         return (
           <div key={prop.id} className="rounded-lg border border-card-border bg-card p-4" data-testid={`card-prop-${prop.id}`}>
             <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
@@ -64,9 +76,20 @@ export function PlayerProps({
                   {game && ` · ${game.awayTeam} @ ${game.homeTeam}`}
                 </p>
               </div>
-              <Badge variant="outline" className="text-[10px]">
-                {prop.points} pt{prop.points === 1 ? "" : "s"}
-              </Badge>
+              <div className="flex flex-col items-end gap-1">
+                <Badge variant="outline" className="text-[10px]">
+                  {prop.points} pt{prop.points === 1 ? "" : "s"}
+                </Badge>
+                <span className="text-[11px] text-muted-foreground" data-testid={`text-prop-lock-${prop.id}`}>
+                  {locked ? (
+                    <span className="inline-flex items-center gap-1">
+                      <Lock className="h-3 w-3" aria-hidden /> Locked
+                    </span>
+                  ) : (
+                    `Locks ${fmt(lockOf(prop))}`
+                  )}
+                </span>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {(["over", "under"] as const).map((side) => {

@@ -9,8 +9,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Trash2 } from "lucide-react";
 import type { Game, Prop } from "@shared/schema";
+import { formatEastern } from "@/lib/time";
 
-export type AdminProp = Prop & { pickCount: number };
+export type AdminProp = Prop & { pickCount: number; lockTime?: string };
 
 const emptyForm = { playerName: "", team: "", statLabel: "", line: "", points: "1", gameId: "", source: "" };
 
@@ -68,7 +69,7 @@ export function AdminProps({ weekId, props, games, onChanged }: { weekId: number
       <CardHeader>
         <CardTitle className="text-base">Player props</CardTitle>
         <p className="text-sm text-muted-foreground">
-          All props lock together at the week's prop lock time (Week settings). The game is only shown as context. Enter the actual stat after the game to
+          Each prop locks at its game's kickoff, never later than the props lock cap in Week settings (or the pick deadline). A prop with no game locks at the cap. Enter the actual stat after the game to
           grade; a picked prop can't be deleted.
         </p>
       </CardHeader>
@@ -81,6 +82,12 @@ export function AdminProps({ weekId, props, games, onChanged }: { weekId: number
                 {p.playerName}
                 {p.team && <span className="font-normal text-muted-foreground"> ({p.team})</span>} · {p.statLabel}
                 {gameLabel(p.gameId) && <span className="font-normal text-muted-foreground"> · {gameLabel(p.gameId)}</span>}
+                {p.lockTime && (
+                  <span className="font-normal text-muted-foreground" data-testid={`text-admin-prop-lock-${p.id}`}>
+                    {" "}
+                    · locks {formatEastern(p.lockTime, { weekday: "short", hour: "numeric", minute: "2-digit" })}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 <Badge variant="outline">{p.pickCount} pick{p.pickCount === 1 ? "" : "s"}</Badge>

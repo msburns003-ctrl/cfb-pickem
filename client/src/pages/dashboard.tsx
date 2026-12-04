@@ -27,9 +27,9 @@ interface DashboardResponse {
   availableForUpset: Game[];
   myPicks: Pick[];
   myUpsetPick: UpsetPick | null;
-  props: Prop[];
+  props: (Prop & { lockTime: string })[]; // lockTime: when this prop locks (ISO)
   myPropPicks: PropPick[];
-  propLockTime: string; // when every prop in the week locks (ISO)
+  propLockTime: string; // the latest any prop can lock (override or pick deadline, ISO)
   deadlinePassed: boolean;
   locked: boolean;
 }
@@ -421,8 +421,9 @@ export default function DashboardPage() {
             props={data.props ?? []}
             myPicks={data.myPropPicks ?? []}
             games={[...data.games, ...data.availableForUpset]}
-            lockTime={data.propLockTime}
-            locked={data.week.status !== "open" || now >= new Date(data.propLockTime).getTime()}
+            fallbackLockTime={data.propLockTime}
+            weekClosed={data.week.status !== "open"}
+            now={now}
             pendingPropId={propMutation.isPending ? propMutation.variables?.propId ?? null : null}
             onPick={(propId, selection) => propMutation.mutate({ propId, selection })}
           />

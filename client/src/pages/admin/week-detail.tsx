@@ -28,7 +28,7 @@ interface AdminWeekResponse {
   ATS_THRESHOLD: number;
   weeklyWinners: { userId: number; name: string; points: number }[];
   props: AdminProp[];
-  propLockTime: string; // effective: the override if set, else earliest kickoff (capped at the pick deadline)
+  propLockTime: string; // effective cap: the override if set (never past the pick deadline), else the pick deadline
   autoGrade: {
     enabled: boolean;
     status: { lastRunAt: string; savedScores: number; graded: boolean; error: string | null } | null;
@@ -303,7 +303,7 @@ export default function AdminWeekDetailPage() {
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label>Props lock time (Eastern Time)</Label>
+            <Label>Props lock cap (Eastern Time)</Label>
             <div className="flex gap-2">
               <Input
                 type="datetime-local"
@@ -323,7 +323,7 @@ export default function AdminWeekDetailPage() {
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              {week.propLockTime ? "Set by you." : "Defaults to the first kickoff of the week."} All props lock together, never later than the pick deadline.
+              {week.propLockTime ? "Set by you." : "Defaults to the pick deadline."} Each prop locks at its own game's kickoff, never later than this time or the pick deadline.
             </p>
           </div>
           <div className="flex flex-col gap-1.5">

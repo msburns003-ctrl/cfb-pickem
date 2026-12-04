@@ -10,7 +10,7 @@ const { hashPassword } = await import("../server/auth");
 const { resetAllLimits } = await import("../server/rate-limit");
 const { invalidate, prefixes } = await import("../server/cache");
 const { computeSeasonStats, computeStandings, gradeCompletedGames, gradeProp } = await import("../server/scoring");
-const { propLockMs } = await import("../shared/outcome");
+const { propCapMs, propLockMs } = await import("../shared/outcome");
 
 const H = 3600e3;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -22,21 +22,35 @@ beforeEach(() => {
   for (const k of [prefixes.dashboard, prefixes.grid, prefixes.standings]) invalidate(k);
 });
 
-describe("prop lock time", () => {
+describe("prop lock time (per prop)", () => {
+  // Week 14 of 2026: deadline Sat noon ET; Utah vs Texas Tech kicks Fri 8 PM ET.
   const games = [
-    { isSelected: true, kickoff: "2026-12-05T20:00:00.000Z" },
-    { isSelected: true, kickoff: "2026-12-04T23:00:00.000Z" }, // Jacksonville State @ Liberty
-    { isSelected: false, kickoff: "2026-12-04T18:00:00.000Z" }, // not on the slate: ignored
+    { id: 1, kickoff: "2026-12-05T01:00:00.000Z" }, // Utah vs Texas Tech, Fri 8 PM ET
+    { id: 2, kickoff: "2026-12-05T17:00:00.000Z" }, // kicks at the deadline (noon ET)
+    { id: 3, kickoff: "2026-12-05T20:00:00.000Z" }, // Sat 3:30-ish, after the deadline
   ];
-  const w = { pickDeadline: "2026-12-05T16:00:00.000Z", propLockTime: null as string | null };
+  const w = { pickDeadline: "2026-12-05T17:00:00.000Z", propLockTime: null as string | null };
+  const at = (gameId: number | null, week = w) => new Date(propLockMs({ gameId }, week, games)).toISOString();
 
-  it("defaults to the earliest selected kickoff, else the pick deadline", () => {
-    expect(new Date(propLockMs(w, games)).toISOString()).toBe("2026-12-04T23:00:00.000Z");
-    expect(new Date(propLockMs(w, [])).toISOString()).toBe(w.pickDeadline);
+  it("locks each prop at the earlier of its game's kickoff and the pick deadline", () => {
+    expect(at(1)).toBe("2026-12-05T01:00:00.000Z"); // Dampier: his own kickoff
+    expect(at(2)).toBe("2026-12-05T17:00:00.000Z"); // Toney: kickoff == deadline
+    expect(at(3)).toBe("2026-12-05T17:00:00.000Z"); // later game: capped at the deadline
   });
-  it("uses the admin's time when set, but never later than the pick deadline", () => {
-    expect(new Date(propLockMs({ ...w, propLockTime: "2026-12-05T01:00:00.000Z" }, games)).toISOString()).toBe("2026-12-05T01:00:00.000Z");
-    expect(new Date(propLockMs({ ...w, propLockTime: "2026-12-09T01:00:00.000Z" }, games)).toISOString()).toBe(w.pickDeadline);
+  it("a prop with no game, or an unknown game, locks at the cap", () => {
+    expect(at(null)).toBe(w.pickDeadline);
+    expect(at(99)).toBe(w.pickDeadline);
+  });
+  it("an admin-set prop lock time caps every prop, but never past the pick deadline", () => {
+    const early = { ...w, propLockTime: "2026-12-04T23:00:00.000Z" };
+    expect(at(1, early)).toBe("2026-12-04T23:00:00.000Z");
+    expect(at(3, early)).toBe("2026-12-04T23:00:00.000Z");
+    const mid = { ...w, propLockTime: "2026-12-05T15:00:00.000Z" };
+    expect(at(1, mid)).toBe("2026-12-05T01:00:00.000Z"); // own kickoff is still earlier
+    expect(at(3, mid)).toBe("2026-12-05T15:00:00.000Z");
+    const late = { ...w, propLockTime: "2026-12-09T01:00:00.000Z" };
+    expect(new Date(propCapMs(late)).toISOString()).toBe(w.pickDeadline);
+    expect(at(3, late)).toBe(w.pickDeadline);
   });
 });
 
@@ -175,21 +189,52 @@ describe("prop endpoints", () => {
     const dash = await (await send("GET", "/api/weeks/1/dashboard", cookie)).json();
     expect(dash.props).toHaveLength(1);
     expect(dash.myPropPicks).toMatchObject([{ propId: 1, userId: 1, selection: "under" }]);
-    expect(dash.propLockTime).toBe(iso(new Date(db.games[0].kickoff).getTime()));
+    // Prop 1's game (id 11) kicks at +30h, before the +48h deadline.
+    expect(dash.props[0].lockTime).toBe(db.games[1].kickoff);
+    expect(dash.propLockTime).toBe(db.weeks[0].pickDeadline);
   });
 
-  it("locks every prop together at the earliest kickoff, even for a prop whose own game is later", async () => {
+  it("locks each prop at its own game's kickoff, not the week's first kickoff", async () => {
     seed();
-    db.games[0].kickoff = iso(Date.now() - 1000); // earliest game has started
+    prop({ id: 2, weekId: 1, gameId: 10 }); // the earlier game
+    db.games[0].kickoff = iso(Date.now() - 1000); // game 10 has started; game 11 hasn't
     const cookie = await loginAs(1);
-    expect((await send("POST", "/api/props/1/pick", cookie, { selection: "over" })).status).toBe(403);
-    expect(db.propPicks).toHaveLength(0);
+    expect((await send("POST", "/api/props/2/pick", cookie, { selection: "over" })).status).toBe(403);
+    expect((await send("POST", "/api/props/1/pick", cookie, { selection: "over" })).status).toBe(200);
+    expect(db.propPicks).toMatchObject([{ propId: 1 }]);
+    const dash = await (await send("GET", "/api/weeks/1/dashboard", cookie)).json();
+    const lockOf = (id: number) => dash.props.find((p: { id: number }) => p.id === id).lockTime;
+    expect(lockOf(2)).toBe(db.games[0].kickoff);
+    expect(lockOf(1)).toBe(db.games[1].kickoff);
   });
 
-  it("uses an admin-set prop lock time instead", async () => {
-    seed({ propLockTime: iso(Date.now() + 10 * H) }); // later than the first kickoff
+  it("caps a later game's prop at the pick deadline", async () => {
+    seed();
+    db.weeks[0].pickDeadline = iso(Date.now() + 20 * H); // before game 11's +30h kickoff
     const cookie = await loginAs(1);
     expect((await send("POST", "/api/props/1/pick", cookie, { selection: "over" })).status).toBe(200);
+    const dash = await (await send("GET", "/api/weeks/1/dashboard", cookie)).json();
+    expect(dash.props[0].lockTime).toBe(db.weeks[0].pickDeadline);
+    db.weeks[0].pickDeadline = iso(Date.now() - 1000);
+    expect((await send("POST", "/api/props/1/pick", cookie, { selection: "under" })).status).toBe(403);
+    expect(db.propPicks[0].selection).toBe("over");
+  });
+
+  it("a prop with no game locks at the cap", async () => {
+    seed();
+    prop({ id: 2, weekId: 1, gameId: null });
+    db.games.forEach((g) => (g.kickoff = iso(Date.now() - 1000))); // every game started
+    const cookie = await loginAs(1);
+    expect((await send("POST", "/api/props/2/pick", cookie, { selection: "over" })).status).toBe(200);
+    expect((await send("POST", "/api/props/1/pick", cookie, { selection: "over" })).status).toBe(403);
+  });
+
+  it("uses an admin-set prop lock time as a cap", async () => {
+    seed({ propLockTime: iso(Date.now() + 10 * H) }); // earlier than prop 1's +30h kickoff
+    const cookie = await loginAs(1);
+    expect((await send("POST", "/api/props/1/pick", cookie, { selection: "over" })).status).toBe(200);
+    const dash = await (await send("GET", "/api/weeks/1/dashboard", cookie)).json();
+    expect(dash.props[0].lockTime).toBe(db.weeks[0].propLockTime);
     db.weeks[0].propLockTime = iso(Date.now() - 1000);
     expect((await send("POST", "/api/props/1/pick", cookie, { selection: "under" })).status).toBe(403);
     expect(db.propPicks[0].selection).toBe("over");
@@ -265,7 +310,8 @@ describe("prop endpoints", () => {
     const cleared = await (await send("PATCH", "/api/admin/weeks/1", admin, { propLockTime: null })).json();
     expect(cleared.week.propLockTime).toBeNull();
     const detail = await (await send("GET", "/api/admin/weeks/1", admin)).json();
-    expect(detail.propLockTime).toBe(db.games[0].kickoff);
+    expect(detail.propLockTime).toBe(db.weeks[0].pickDeadline);
+    expect(detail.props[0].lockTime).toBe(db.games[1].kickoff);
     expect(detail.props).toMatchObject([{ id: 1, pickCount: 0 }]);
   });
 
