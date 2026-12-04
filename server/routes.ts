@@ -18,7 +18,7 @@ import {
   gradeCristoBallEntry,
   cristoBallProgress,
 } from "./scoring";
-import { propLockMs, propsClosed } from "@shared/outcome";
+import { propCapMs, propClosed, propLockMs } from "@shared/outcome";
 import { insertPropSchema, insertWeekSchema, type InsertWeek, type Week, insertCristoBallEntrySchema, insertCristoBallResultsSchema, insertCristoBallLockDeadlineSchema } from "@shared/schema";
 import { checkGamesForWeek, getLiveScoresForWeek } from "./scores";
 import { autoGradeEnabled, getAutoGradeStatus } from "./auto-grade";
@@ -166,8 +166,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
       const myPicks = await storage.listPicksByUser(userId, weekId);
       const myUpsetPick = await storage.getUpsetPick(weekId, userId);
-      // Player props (none in earlier weeks): all lock together at one time.
-      const props = await storage.listPropsByWeek(weekId);
+      // Player props (none in earlier weeks): each locks at its own game's
+      // kickoff, capped by the week (see propLockMs). lockTime is per prop.
+      const props = (await storage.listPropsByWeek(weekId)).map((p) => ({
+        ...p,
+        lockTime: new Date(propLockMs(p, lockedWeek, allGames)).toISOString(),
+      }));
       const propIds = new Set(props.map((p) => p.id));
       const myPropPicks = props.length === 0 ? [] : (await storage.listPropPicksByWeek(weekId)).filter((pp) => pp.userId === userId && propIds.has(pp.propId));
 
@@ -182,7 +186,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         myUpsetPick: myUpsetPick ?? null,
         props,
         myPropPicks,
-        propLockTime: new Date(propLockMs(lockedWeek, selectedGames)).toISOString(),
+        // The latest any prop can lock (override or pick deadline); each
+        // prop's own lock is props[i].lockTime.
+        propLockTime: new Date(propCapMs(lockedWeek)).toISOString(),
         deadlinePassed,
         locked: lockedWeek.status !== "open" || deadlinePassed,
       };
@@ -345,10 +351,10 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   });
 
   // ---------------- PLAYER PROPS ----------------
-  // Over/under picks on a player's stat line. Every prop in a week closes
-  // together at the week's prop lock time (see propLockMs): never at each
-  // prop's own game kickoff. Changeable until then, only while the week is
-  // open. Props are separate from game picks, so they can never be a Lock of
+  // Over/under picks on a player's stat line. Each prop closes on its own at
+  // its game's kickoff, never later than the week's prop cap (the admin's
+  // prop lock time if set, else the pick deadline); see propLockMs.
+  // Changeable until then, only while the week is open. Props are separate from game picks, so they can never be a Lock of
   // the Week and never have their points doubled. Auth, per-member rate
   // limits and ownership (the pick is always written for the session's own
   // user) come from requireAuth.
@@ -362,8 +368,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const week = await storage.getWeek(prop.weekId);
     if (!week) return res.status(404).json({ message: "Week not found" });
     const games = await storage.listGamesByWeek(week.id);
-    if (propsClosed(week, games, Date.now())) {
-      return res.status(403).json({ message: "Prop picks are locked for this week" });
+    if (propClosed(prop, week, games, Date.now())) {
+      return res.status(403).json({ message: "This prop is locked" });
     }
 
     const pick = await storage.upsertPropPick({
@@ -772,8 +778,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const weekUpsetPicks = await storage.listUpsetPicksByWeek(weekId);
     const weekProps = await storage.listPropsByWeek(weekId);
     const weekPropPicks = weekProps.length === 0 ? [] : await storage.listPropPicksByWeek(weekId);
-    // Others' prop picks stay hidden until every prop has locked.
-    const propsRevealed = !!week && propsClosed(week, selectedGames, Date.now());
+    // Others' prop picks stay hidden per prop until that prop has locked.
+    // (The grid itself is only served after the pick deadline, which caps
+    // every prop's lock, so in practice every prop is revealed by then.)
+    const now = Date.now();
+    const revealedProps = week ? weekProps.filter((pr) => propClosed(pr, week, allGames, now)) : [];
+    const revealedPropIds = new Set(revealedProps.map((pr) => pr.id));
     // Booted/bought-out members are excluded from the grid itself (and its
     // PDF export, which reads this same payload) but keep everything else
     // about them intact — standings, login, and their underlying picks rows
@@ -836,8 +846,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const propPicksPoints = myPropPicks.reduce((sum, pp) => sum + (pp.pointsEarned ?? 0), 0);
       const weekPoints = picksPoints + (upset?.pointsEarned ?? 0) + propPicksPoints;
       const propPicksOut: Record<number, { selection: string; isCorrect: boolean | null; pointsEarned: number | null }> = {};
-      if (propsRevealed) {
-        for (const pp of myPropPicks) propPicksOut[pp.propId] = { selection: pp.selection, isCorrect: pp.isCorrect, pointsEarned: pp.pointsEarned };
+      for (const pp of myPropPicks) {
+        if (revealedPropIds.has(pp.propId)) propPicksOut[pp.propId] = { selection: pp.selection, isCorrect: pp.isCorrect, pointsEarned: pp.pointsEarned };
       }
       return {
         userId: m.id,
@@ -886,7 +896,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const upsetGameIds = new Set(weekUpsetPicks.map((u) => u.gameId));
     const upsetGames = allGames.filter((g) => upsetGameIds.has(g.id));
 
-    return { week, games: selectedGames, grid, consensus, upsetGames, props: propsRevealed ? weekProps : [] };
+    return { week, games: selectedGames, grid, consensus, upsetGames, props: revealedProps };
   }
 
   // ---------------- ADMIN: MEMBERS ----------------
@@ -961,7 +971,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       payoutPaid: z.boolean().optional(),
       upsetPickEnabled: z.boolean().optional(),
       lockOfWeekEnabled: z.boolean().optional(),
-      // ISO time all props lock together; null goes back to the earliest kickoff.
+      // Optional ISO cap on prop locks (each prop locks at its game's kickoff, never later than this or the pick deadline); null removes the cap.
       propLockTime: z.string().refine((s) => !Number.isNaN(Date.parse(s))).nullable().optional(),
     });
     const parsed = schema.safeParse(req.body);
@@ -1057,8 +1067,13 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       pickProgress,
       ATS_THRESHOLD,
       weeklyWinners,
-      props: weekProps.map((pr) => ({ ...pr, pickCount: weekPropPicks.filter((pp) => pp.propId === pr.id).length })),
-      propLockTime: new Date(propLockMs(week, allGames)).toISOString(),
+      props: weekProps.map((pr) => ({
+        ...pr,
+        pickCount: weekPropPicks.filter((pp) => pp.propId === pr.id).length,
+        lockTime: new Date(propLockMs(pr, week, allGames)).toISOString(),
+      })),
+      // Effective cap: the override if set, else the pick deadline.
+      propLockTime: new Date(propCapMs(week)).toISOString(),
       autoGrade: { enabled: autoGradeEnabled(), status: getAutoGradeStatus(weekId) },
     });
   });

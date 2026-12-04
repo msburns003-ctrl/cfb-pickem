@@ -46,8 +46,9 @@ export interface Week {
   // behaves like the defaults.
   upsetPickEnabled: boolean;
   lockOfWeekEnabled: boolean;
-  // When every player prop in the week locks (ISO). Null = the earliest
-  // kickoff of the week's selected games; see `propLockMs` in shared/outcome.ts.
+  // Optional cap on when player props lock (ISO). Each prop locks at its own
+  // game's kickoff, never later than this (if set) or the pick deadline;
+  // see `propLockMs` in shared/outcome.ts.
   propLockTime: string | null;
 }
 
@@ -151,7 +152,7 @@ export type PropResult = "pending" | "over" | "under" | "push";
 export interface Prop {
   id: number;
   weekId: number;
-  gameId: number | null; // informational only (shown as context); never used for locking
+  gameId: number | null; // the prop locks at this game's kickoff (capped by the week); see propLockMs
   playerName: string;
   team: string | null;
   statLabel: string; // e.g. "Passing Yards"
