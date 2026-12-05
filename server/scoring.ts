@@ -5,6 +5,7 @@ import type {
   Week,
   Pick,
   UpsetPick,
+  PropPick,
   Prop,
   CristoBallEntry,
   CristoBallResults,
@@ -429,6 +430,43 @@ export function gradeCristoBallEntry(
   return { total, breakdown };
 }
 
+// Run `fn` over `items` with at most `limit` calls in flight, keeping order.
+// Every storage call goes through the pplx.app credential relay (~150-300ms a
+// round trip), so walking the season's weeks one query at a time took 20s+
+// per standings computation and the pages timed out. Bounded parallelism
+// keeps that to a couple of seconds without flooding the relay.
+export async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+export interface WeekPickData {
+  picks: Pick[];
+  upsets: UpsetPick[];
+  propPicks: PropPick[];
+}
+
+/** Loads every week's picks, upset picks and prop picks, a few weeks at a time. */
+export async function loadWeekPickData(weekIds: readonly number[]): Promise<Map<number, WeekPickData>> {
+  const rows = await mapWithConcurrency(weekIds, 6, async (weekId) => {
+    const [picks, upsets, propPicks] = await Promise.all([
+      storage.listPicksByWeek(weekId),
+      storage.listUpsetPicksByWeek(weekId),
+      storage.listPropPicksByWeek(weekId),
+    ]);
+    return [weekId, { picks, upsets, propPicks }] as const;
+  });
+  return new Map(rows);
+}
+
 /**
  * Computes season standings. By default, across all graded weeks, plus
  * Cristo-Ball points: earned so far against the actuals entered until the
@@ -440,7 +478,7 @@ export function gradeCristoBallEntry(
  * rank-change comparisons); Cristo-Ball points are always included, since Cristo-Ball is a single season-long lump sum rather than a
  * per-week component.
  */
-export async function computeStandings(weekIdsFilter?: number[]): Promise<StandingsRow[]> {
+export async function computeStandings(weekIdsFilter?: number[], preloaded?: Map<number, WeekPickData>): Promise<StandingsRow[]> {
   const allUsers = (await storage.listUsers()).filter((u) => !u.isAdmin || true);
   const allWeeks = (await storage.listWeeks()).filter((w) => !weekIdsFilter || weekIdsFilter.includes(w.id));
   const seasonYear = await getCurrentSeasonYear();
@@ -471,10 +509,13 @@ export async function computeStandings(weekIdsFilter?: number[]): Promise<Standi
     totals.set(u.id, { name: u.name, weeklyPoints: {}, cristoBallPoints, cristoBallLivePoints, total });
   }
 
+  const missing = allWeeks.filter((w) => !preloaded?.has(w.id)).map((w) => w.id);
+  const loaded = missing.length > 0 ? await loadWeekPickData(missing) : new Map<number, WeekPickData>();
   for (const week of allWeeks) {
-    const weekPicks = await storage.listPicksByWeek(week.id);
-    const weekUpsets = await storage.listUpsetPicksByWeek(week.id);
-    const weekPropPicks = await storage.listPropPicksByWeek(week.id);
+    const data = preloaded?.get(week.id) ?? loaded.get(week.id)!;
+    const weekPicks = data.picks;
+    const weekUpsets = data.upsets;
+    const weekPropPicks = data.propPicks;
     for (const pick of weekPicks) {
       if (pick.pointsEarned == null) continue;
       const entry = totals.get(pick.userId);
@@ -587,15 +628,27 @@ export async function computeSeasonStats(): Promise<SeasonStatsResponse> {
   const cumulative = new Map<number, number>(users.map((u) => [u.id, 0]));
   const weeksOut: SeasonStatsResponse["weeks"] = [];
 
-  for (const week of allWeeks) {
-    const picks = (await storage.listPicksByWeek(week.id)).filter((p) => p.isCorrect != null);
-    const upsets = (await storage.listUpsetPicksByWeek(week.id)).filter((u) => u.result !== "pending");
-    const propList = await storage.listPropsByWeek(week.id);
+  const weekRows = await mapWithConcurrency(allWeeks, 6, async (week) => {
+    const [picks, upsets, propList, propPicks, games] = await Promise.all([
+      storage.listPicksByWeek(week.id),
+      storage.listUpsetPicksByWeek(week.id),
+      storage.listPropsByWeek(week.id),
+      storage.listPropPicksByWeek(week.id),
+      storage.listGamesByWeek(week.id),
+    ]);
+    return { picks, upsets, propList, propPicks, games };
+  });
+  for (let weekIndex = 0; weekIndex < allWeeks.length; weekIndex++) {
+    const week = allWeeks[weekIndex];
+    const row = weekRows[weekIndex];
+    const picks = row.picks.filter((p) => p.isCorrect != null);
+    const upsets = row.upsets.filter((u) => u.result !== "pending");
+    const propList = row.propList;
     const propById = new Map(propList.map((pr) => [pr.id, pr]));
-    const propPicks = (await storage.listPropPicksByWeek(week.id)).filter((pp) => pp.pointsEarned != null);
+    const propPicks = row.propPicks.filter((pp) => pp.pointsEarned != null);
     if (picks.length === 0 && upsets.length === 0 && propPicks.length === 0) continue; // nothing graded this week
 
-    const games = new Map((await storage.listGamesByWeek(week.id)).map((g) => [g.id, g]));
+    const games = new Map(row.games.map((g) => [g.id, g]));
     const weekPoints = new Map<number, number>(users.map((u) => [u.id, 0]));
 
     for (const p of picks) {
