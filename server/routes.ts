@@ -11,6 +11,7 @@ import {
   ensureMoneyGamesAssigned,
   upsetPickPoints,
   computeStandings,
+  loadWeekPickData,
   computeSeasonStats,
   ATS_THRESHOLD,
   getCurrentSeasonYear,
@@ -474,8 +475,11 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   // still keeps game-day load minimal. Invalidated in the grading handler.
   app.get("/api/standings", requireAuth, async (_req, res) => {
     const payload = await cached(keys.standings(), 30_000, async () => {
-      const rows = await computeStandings();
       const weeks = await storage.listWeeks();
+      // Load every week's picks once and share them between the current and
+      // the prior-week standings below (each used to re-read the whole season).
+      const weekData = await loadWeekPickData(weeks.map((w) => w.id));
+      const rows = await computeStandings(undefined, weekData);
       // Live Cristo-Ball progress: how many questions have actuals entered so
       // far. Rows carry cristoBallLivePoints (earned so far, counted in totals).
       const cristoBallResults = await storage.getCristoBallResults(await getCurrentSeasonYear());
@@ -488,7 +492,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       let rowsWithChange = rows;
       if (gradedWeeks.length >= 2) {
         const priorWeekIds = gradedWeeks.slice(0, -1).map((w) => w.id);
-        const priorRows = await computeStandings(priorWeekIds);
+        const priorRows = await computeStandings(priorWeekIds, weekData);
         const priorRankByUser = new Map(priorRows.map((r) => [r.userId, r.rank]));
         rowsWithChange = rows.map((r) => ({ ...r, previousRank: priorRankByUser.get(r.userId) ?? null }));
       }
@@ -802,10 +806,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       const seasonWeeks = (await storage.listWeeks()).filter(
         (w) => w.seasonYear === week.seasonYear && w.weekNumber <= week.weekNumber,
       );
+      const otherWeeks = await loadWeekPickData(seasonWeeks.filter((w) => w.id !== weekId).map((w) => w.id));
       for (const w of seasonWeeks) {
-        const picks = w.id === weekId ? weekPicks : await storage.listPicksByWeek(w.id);
-        const upsets = w.id === weekId ? weekUpsetPicks : await storage.listUpsetPicksByWeek(w.id);
-        const propPicks = w.id === weekId ? weekPropPicks : await storage.listPropPicksByWeek(w.id);
+        const other = otherWeeks.get(w.id);
+        const picks = other ? other.picks : weekPicks;
+        const upsets = other ? other.upsets : weekUpsetPicks;
+        const propPicks = other ? other.propPicks : weekPropPicks;
         for (const pp of propPicks) {
           if (pp.pointsEarned == null) continue;
           totalPointsByUser.set(pp.userId, (totalPointsByUser.get(pp.userId) ?? 0) + pp.pointsEarned);
