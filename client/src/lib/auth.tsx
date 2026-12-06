@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { apiRequest } from "./queryClient";
+import { apiRequest, API_BASE } from "./queryClient";
 
 export interface AuthUser {
   id: number;
@@ -47,16 +47,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Only a 401 means "not logged in". A restart, a slow database round trip,
+  // a 429 or a dropped connection must not look like a logout, so those are
+  // retried a few times before giving up.
   async function loadMe() {
-    try {
-      const res = await apiRequest("GET", "/api/auth/me");
-      const data = await res.json();
-      setUser(data.user);
-    } catch {
-      setUser(null);
-    } finally {
-      setLoading(false);
+    const attempts = 4;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/me`, { credentials: "include" });
+        if (res.status === 401) {
+          setUser(null);
+          break;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          setUser(data.user);
+          break;
+        }
+      } catch {
+        // network error: fall through to retry
+      }
+      if (i === attempts - 1) {
+        setUser(null);
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 800 * (i + 1)));
     }
+    setLoading(false);
   }
 
   useEffect(() => {
