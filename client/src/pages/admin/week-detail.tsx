@@ -129,9 +129,9 @@ export default function AdminWeekDetailPage() {
     onSuccess: invalidate,
   });
 
-  // Per-game point value (blank = default) and SU/ATS.
+  // Per-game point value (blank = default), SU/ATS and wager mode.
   const updateGameMutation = useMutation({
-    mutationFn: ({ id, ...fields }: { id: number; pointValue?: number | null; pickType?: "SU" | "ATS" }) =>
+    mutationFn: ({ id, ...fields }: { id: number; pointValue?: number | null; pickType?: "SU" | "ATS"; isWagerGame?: boolean }) =>
       apiRequest("PATCH", `/api/admin/games/${id}`, fields),
     onSuccess: invalidate,
     onError: (err) => toast({ title: "Couldn't update the game", description: err instanceof Error ? err.message : undefined, variant: "destructive" }),
@@ -584,7 +584,8 @@ export default function AdminWeekDetailPage() {
                           const v = e.target.value === "" ? null : Number(e.target.value);
                           if (v !== (game.pointValue ?? null)) updateGameMutation.mutate({ id: game.id, pointValue: v });
                         }}
-                        title="Points for a correct pick (1-10). Blank = default (2 for a money game, else 1)."
+                        disabled={game.isWagerGame === true}
+                        title={game.isWagerGame === true ? "Not used on a wager game: each member's wager is the stake." : "Points for a correct pick (1-10). Blank = default (2 for a money game, else 1)."}
                         aria-label="Point value"
                         data-testid={`input-point-value-${game.id}`}
                       />
@@ -594,10 +595,23 @@ export default function AdminWeekDetailPage() {
                         variant="outline"
                         className="h-8 w-14"
                         onClick={() => updateGameMutation.mutate({ id: game.id, pickType: game.pickType === "ATS" ? "SU" : "ATS" })}
+                        disabled={game.isWagerGame === true}
                         title="Toggle against the spread / straight up"
                         data-testid={`button-pick-type-${game.id}`}
                       >
                         {game.pickType}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={game.isWagerGame === true ? "default" : "outline"}
+                        className="h-8"
+                        aria-pressed={game.isWagerGame === true}
+                        onClick={() => updateGameMutation.mutate({ id: game.id, isWagerGame: game.isWagerGame !== true })}
+                        title="Wager game: members risk 1-5 points on their pick (+ the wager if right, - the wager if wrong). Always against the spread."
+                        data-testid={`button-wager-game-${game.id}`}
+                      >
+                        Wager
                       </Button>
                     </div>
                     {game.isSelected && game.isMoneyGame && (

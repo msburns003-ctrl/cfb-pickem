@@ -99,6 +99,43 @@ export function pickPoints(base: number, outcome: "win" | "loss" | "push", isLoc
   return outcome === "win" ? base : 0;
 }
 
+/** Smallest and largest wager on a wager game. */
+export const WAGER_MIN = 1;
+export const WAGER_MAX = 5;
+
+/** True for a whole number from WAGER_MIN to WAGER_MAX. */
+export function isValidWager(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= WAGER_MIN && n <= WAGER_MAX;
+}
+
+/** The points a pick risks on a wager game; a pick with no wager saved counts as the minimum. */
+export function wagerOf(pick: { wager?: number | null } | null | undefined): number {
+  return isValidWager(pick?.wager) ? pick!.wager! : WAGER_MIN;
+}
+
+/**
+ * Points for one decided pick on a wager game: +wager when right, -wager when
+ * wrong, 0 on a push. (There is no lock or point value on a wager game.)
+ */
+export function wagerPoints(wager: number, outcome: "win" | "loss" | "push"): number {
+  if (outcome === "push") return 0;
+  return outcome === "win" ? wager : -wager;
+}
+
+/**
+ * Points for one decided pick on any game: wager games risk the pick's wager,
+ * everything else uses the game's base points and (in lock weeks) the lock.
+ */
+export function scorePick(
+  game: { isMoneyGame: boolean; pointValue?: number | null; isWagerGame?: boolean },
+  pick: { isLock?: boolean; wager?: number | null },
+  outcome: "win" | "loss" | "push",
+  lockEnabled: boolean,
+): number {
+  if (game.isWagerGame === true) return wagerPoints(wagerOf(pick), outcome);
+  return pickPoints(gamePointValue(game), outcome, lockEnabled && pick.isLock === true);
+}
+
 /**
  * The latest any prop in a week can lock, as epoch ms: the admin's
  * `propLockTime` override if set, but never later than the week's pick

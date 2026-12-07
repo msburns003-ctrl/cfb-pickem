@@ -19,7 +19,7 @@ import {
   gradeCristoBallEntry,
   cristoBallProgress,
 } from "./scoring";
-import { propCapMs, propClosed, propLockMs } from "@shared/outcome";
+import { WAGER_MAX, WAGER_MIN, isValidWager, propCapMs, propClosed, propLockMs, wagerOf } from "@shared/outcome";
 import { insertPropSchema, insertWeekSchema, type InsertWeek, type Week, insertCristoBallEntrySchema, insertCristoBallResultsSchema, insertCristoBallLockDeadlineSchema } from "@shared/schema";
 import { checkGamesForWeek, getLiveScoresForWeek } from "./scores";
 import { autoGradeEnabled, getAutoGradeStatus } from "./auto-grade";
@@ -300,6 +300,46 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json({ saved, skipped });
   });
 
+  // ---------------- WAGER ----------------
+  // On a wager game (games.is_wager_game) a member risks WAGER_MIN-WAGER_MAX
+  // points on their pick: right scores +wager, wrong scores -wager. The wager
+  // is saved separately from the team, like the Lock of the Week, and rides on
+  // the existing pick (a pick with no wager saved counts as WAGER_MIN). Same
+  // lock rules as the pick itself: week open, before the pick deadline and
+  // before this game's kickoff, so the wager can't be changed once the game
+  // starts. The pick upsert never touches `wager`, so changing the team keeps it.
+  app.post("/api/weeks/:id/wager", requireAuth, async (req, res) => {
+    const weekId = Number(req.params.id);
+    const week = await storage.getWeek(weekId);
+    if (!week) return res.status(404).json({ message: "Week not found" });
+
+    const body = (req.body ?? {}) as { gameId?: unknown; wager?: unknown };
+    if (typeof body.gameId !== "number" || !Number.isInteger(body.gameId)) {
+      return res.status(400).json({ message: "gameId is required" });
+    }
+    if (!isValidWager(body.wager)) {
+      return res.status(400).json({ message: `A wager must be a whole number from ${WAGER_MIN} to ${WAGER_MAX}` });
+    }
+
+    const game = await storage.getGame(body.gameId);
+    if (!game || game.weekId !== weekId || !game.isSelected) {
+      return res.status(400).json({ message: "That game is not part of this week's slate" });
+    }
+    if (game.isWagerGame !== true) {
+      return res.status(400).json({ message: "This game doesn't take a wager" });
+    }
+    const now = Date.now();
+    if (week.status !== "open" || now >= new Date(week.pickDeadline).getTime() || now >= new Date(game.kickoff).getTime()) {
+      return res.status(403).json({ message: "Wagers are locked for this game or week" });
+    }
+
+    const pick = await storage.setPickWager(game.id, req.user!.id, body.wager);
+    if (!pick) return res.status(400).json({ message: "Pick a team before setting your wager" });
+    invalidate(`dashboard:v1:${req.user!.id}:${weekId}`);
+    invalidate(keys.grid(weekId));
+    res.json({ pick });
+  });
+
   app.post("/api/weeks/:id/upset-pick", requireAuth, async (req, res) => {
     const weekId = Number(req.params.id);
     const week = await storage.getWeek(weekId);
@@ -433,6 +473,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const game = await storage.getGame(parsed.data.gameId);
     if (!game || game.weekId !== weekId || !game.isSelected) {
       return res.status(400).json({ message: "That game is not part of this week's slate" });
+    }
+    if (game.isWagerGame === true) {
+      return res.status(400).json({ message: "A wager game can't be your lock; your wager is already the risk" });
     }
     if (Date.now() >= new Date(game.kickoff).getTime()) {
       return res.status(403).json({ message: "That game has already kicked off, so it can't be your lock" });
@@ -829,8 +872,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const grid = members.map((m) => {
       const picksByGame: Record<
         number,
-        { selectedTeam: string; isCorrect: boolean | null; pointsEarned: number | null; isLock: boolean }
+        { selectedTeam: string; isCorrect: boolean | null; pointsEarned: number | null; isLock: boolean; wager: number | null }
       > = {};
+      const wagerGameIds = new Set(selectedGames.filter((g) => g.isWagerGame === true).map((g) => g.id));
       // The grid is only served once picks are locked, so the lock is as
       // visible as the picks themselves. It is ignored in weeks without the feature.
       const lockEnabled = week?.lockOfWeekEnabled === true;
@@ -840,7 +884,9 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
             selectedTeam: p.selectedTeam,
             isCorrect: p.isCorrect ?? null,
             pointsEarned: p.pointsEarned ?? null,
-            isLock: lockEnabled && p.isLock === true,
+            // A wager game has no lock; its wager shows once picks are locked.
+            isLock: lockEnabled && p.isLock === true && !wagerGameIds.has(p.gameId),
+            wager: wagerGameIds.has(p.gameId) ? wagerOf(p) : null,
           };
         }
       }
@@ -1203,18 +1249,40 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       pointValue: z.number().int().min(1).max(10).nullable().optional(),
       // Explicit SU/ATS. Wins over anything derived from the spread.
       pickType: z.enum(["SU", "ATS"]).optional(),
+      // Wager game: members risk 1-5 points on their pick (+/- the wager). Always
+      // against the spread, and the point value doesn't apply.
+      isWagerGame: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid fields" });
     const fields: Record<string, unknown> = { ...parsed.data };
-    if (parsed.data.pickType === undefined && parsed.data.spread != null) {
-      // Only the spread changed: recompute, except an ATS game with a point
-      // value keeps ATS (see pickTypeAfterSpreadChange).
+    if (parsed.data.isWagerGame !== undefined) {
+      // Flipping wager mode after picks are graded would score them differently
+      // the next time the week is graded, so it's refused (like the lock setting).
+      const current = await storage.getGame(Number(req.params.id));
+      if (!current) return res.status(404).json({ message: "Game not found" });
+      if ((current.isWagerGame === true) !== parsed.data.isWagerGame) {
+        const graded = (await storage.listPicksByWeek(current.weekId)).some((p) => p.gameId === current.id && p.pointsEarned != null);
+        if (graded) return res.status(409).json({ message: "Picks on this game are already graded, so wager mode can't be changed" });
+      }
+    }
+    if (parsed.data.isWagerGame === true) {
+      fields.pickType = "ATS";
+      fields.pointValue = null;
+    }
+    if (parsed.data.pickType === undefined && parsed.data.isWagerGame !== true && (parsed.data.spread != null || parsed.data.isWagerGame === false)) {
+      // The spread changed, or wager mode was turned off: recompute, except an ATS
+      // game with a point value keeps ATS and a wager game is always ATS
+      // (see pickTypeAfterSpreadChange).
       const current = await storage.getGame(Number(req.params.id));
       if (!current) return res.status(404).json({ message: "Game not found" });
       fields.pickType = pickTypeAfterSpreadChange(
-        { pickType: current.pickType, pointValue: parsed.data.pointValue !== undefined ? parsed.data.pointValue : current.pointValue },
-        parsed.data.spread,
+        {
+          pickType: current.pickType,
+          pointValue: parsed.data.pointValue !== undefined ? parsed.data.pointValue : current.pointValue,
+          isWagerGame: parsed.data.isWagerGame !== undefined ? parsed.data.isWagerGame : current.isWagerGame === true,
+        },
+        parsed.data.spread ?? current.spread,
       );
     }
     const updated = await storage.updateGame(Number(req.params.id), fields);

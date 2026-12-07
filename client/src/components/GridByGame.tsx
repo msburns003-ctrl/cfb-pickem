@@ -23,7 +23,7 @@ function pickResult(game: Game, pick: GridRow["picks"][number], score: LiveScore
   return null;
 }
 
-function NameChip({ name, isYou, result, isLock }: { name: string; isYou: boolean; result: PickResult; isLock?: boolean }) {
+function NameChip({ name, isYou, result, isLock, wager }: { name: string; isYou: boolean; result: PickResult; isLock?: boolean; wager?: number | null }) {
   const good = (result?.kind === "official" && result.correct) || (result?.kind === "live" && result.status === "winning");
   const bad = (result?.kind === "official" && !result.correct) || (result?.kind === "live" && result.status === "losing");
   return (
@@ -39,6 +39,7 @@ function NameChip({ name, isYou, result, isLock }: { name: string; isYou: boolea
       {name}
       {isYou && " (you)"}
       {isLock && <Lock className="h-3 w-3 text-amber-600 dark:text-amber-400" aria-label="Lock of the Week" />}
+      {wager != null && <span className="font-semibold" title={`Wager: ${wager} point${wager === 1 ? "" : "s"}`}>×{wager}</span>}
     </span>
   );
 }
@@ -140,12 +141,17 @@ function GameBlock({
           {formatEastern(game.kickoff, { weekday: "short", hour: "numeric", minute: "2-digit" })} ·{" "}
           {game.pickType === "ATS" ? "Against the spread" : "Straight up"}
         </span>
-        {game.pointValue != null && (
+        {game.isWagerGame && (
+          <Badge variant="outline" className="text-[10px]">
+            Wager 1–5
+          </Badge>
+        )}
+        {!game.isWagerGame && game.pointValue != null && (
           <Badge variant="outline" className="text-[10px]">
             {game.pointValue} pt{game.pointValue === 1 ? "" : "s"}
           </Badge>
         )}
-        {game.isMoneyGame && game.pointValue == null && (
+        {!game.isWagerGame && game.isMoneyGame && game.pointValue == null && (
           <Badge className="gap-1 bg-accent text-[10px] text-accent-foreground">
             <Coins className="h-3 w-3" /> Money game
           </Badge>
@@ -196,6 +202,7 @@ function GameBlock({
                     isYou={row.userId === currentUserId}
                     result={pickResult(game, row.picks[game.id], score)}
                     isLock={data.week.lockOfWeekEnabled === true && row.picks[game.id]?.isLock === true}
+                    wager={game.isWagerGame ? row.picks[game.id]?.wager : null}
                   />
                 ))}
               </div>

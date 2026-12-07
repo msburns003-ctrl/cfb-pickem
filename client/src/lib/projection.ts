@@ -1,4 +1,4 @@
-import { gamePointValue, livePickStatus, pickPoints, upsetPickPoints, type LivePickStatus } from "@shared/outcome";
+import { livePickStatus, scorePick, upsetPickPoints, type LivePickStatus } from "@shared/outcome";
 import type { Game, LiveScore } from "@shared/schema";
 
 // Saved final score if there is one, else ESPN's live score. Graded games
@@ -33,7 +33,7 @@ interface UpsetInput {
 // current score, and projected points under the league's scoring rules.
 export function tallyWeek(
   games: Game[],
-  picks: Record<number, { selectedTeam: string; isCorrect: boolean | null; isLock?: boolean } | undefined>,
+  picks: Record<number, { selectedTeam: string; isCorrect: boolean | null; isLock?: boolean; wager?: number | null } | undefined>,
   officialPoints: number,
   upset: UpsetInput | null,
   live: Record<number, LiveScore>,
@@ -62,14 +62,13 @@ export function tallyWeek(
     const score = scoreFor(game, live);
     if (!score) continue;
     const status = livePickStatus(game, pick.selectedTeam, score.awayScore, score.homeScore);
-    const isLock = lockEnabled && pick.isLock === true;
     if (status === "winning") {
       tally.liveWinning++;
-      tally.projectedPoints += pickPoints(gamePointValue(game), "win", isLock);
+      tally.projectedPoints += scorePick(game, pick, "win", lockEnabled);
     } else if (status === "losing") {
       tally.liveLosing++;
-      // Only a lock can cost points; any other losing pick is worth 0.
-      tally.projectedPoints += pickPoints(gamePointValue(game), "loss", isLock);
+      // Only a lock or a wager can cost points; any other losing pick is worth 0.
+      tally.projectedPoints += scorePick(game, pick, "loss", lockEnabled);
     } else {
       tally.liveEven++;
     }

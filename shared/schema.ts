@@ -97,6 +97,11 @@ export interface Game {
   // Per-game base points (1-10), set by an admin. Null = the legacy rule: 2 for
   // a money game, else 1 (`gamePointValue` in shared/outcome.ts).
   pointValue: number | null;
+  // Wager game: each player risks 1-5 points on their pick (WAGER_MIN/WAGER_MAX in
+  // shared/outcome.ts). Right scores +wager, wrong scores -wager, a push 0. The
+  // game's point value, money-game bonus and Lock of the Week do not apply.
+  // Read as `=== true` so a database without the column behaves as false.
+  isWagerGame: boolean;
 }
 
 export const insertGameSchema = z.object({
@@ -120,6 +125,7 @@ export const insertGameSchema = z.object({
   atsResult: z.enum(["favorite", "underdog", "push"]).nullable().optional(),
   isMoneyGame: z.boolean().optional(),
   pointValue: z.number().int().min(1).max(10).nullable().optional(),
+  isWagerGame: z.boolean().optional(),
 });
 export type InsertGame = z.infer<typeof insertGameSchema>;
 
@@ -134,6 +140,9 @@ export interface Pick {
   // Lock of the Week: at most one per member per week, only honored when the
   // week has lockOfWeekEnabled.
   isLock: boolean;
+  // Points risked on a wager game (1-5). Null on every other pick; null on a
+  // wager game counts as the minimum (`wagerOf` in shared/outcome.ts).
+  wager?: number | null;
   submittedAt: string;
 }
 
