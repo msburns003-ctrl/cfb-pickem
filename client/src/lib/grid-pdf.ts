@@ -9,7 +9,7 @@ export interface GridRow {
   name: string;
   weekPoints: number;
   totalPoints: number;
-  picks: Record<number, { selectedTeam: string; isCorrect: boolean | null; pointsEarned?: number | null; isLock?: boolean }>;
+  picks: Record<number, { selectedTeam: string; isCorrect: boolean | null; pointsEarned?: number | null; isLock?: boolean; wager?: number | null }>;
   // Player prop picks, present only once every prop has locked.
   propPicks?: Record<number, { selection: string; isCorrect: boolean | null; pointsEarned: number | null }>;
   upsetPick: {
@@ -136,7 +136,7 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
   const tail = (...cells: (string | number)[]) => (showUpset ? cells : []);
 
   const head: (string | number)[][] = [
-    [...blankFixed, ...games.map((g) => (g.pointValue != null ? `${g.pointValue} PTS` : g.isMoneyGame ? "MONEY GAME" : "")), ...tail("", "")],
+    [...blankFixed, ...games.map((g) => (g.isWagerGame ? "WAGER 1-5" : g.pointValue != null ? `${g.pointValue} PTS` : g.isMoneyGame ? "MONEY GAME" : "")), ...tail("", "")],
     [
       "#",
       "Member",
@@ -196,7 +196,10 @@ export function buildGridPdfDoc(data: GridResponse): jsPDF {
         cells.push("\u2014");
         rowMeta.push("muted");
       } else {
-        if (lockWeek && pick.isLock) {
+        if (g.isWagerGame && pick.wager != null) {
+          cells.push(`${teamLabel(g, pick.selectedTeam)}\n(wager ${pick.wager})`);
+          rowMeta.push(pick.selectedTeam === g.awayTeam ? "away" : "home");
+        } else if (lockWeek && pick.isLock) {
           // Helvetica has no lock glyph, so the lock is spelled out.
           cells.push(`${teamLabel(g, pick.selectedTeam)}\n(LOCK)`);
           rowMeta.push("lock");

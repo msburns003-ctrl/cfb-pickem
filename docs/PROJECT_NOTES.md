@@ -2,7 +2,7 @@
 
 Living notes so a new session (or person) can pick up where the last one left off. `CLAUDE.md` holds the rules; this file holds the state. Update it when something here changes.
 
-_Last updated: December 2, 2026 (History tab added)._
+_Last updated: December 7, 2026 (wager games added)._
 
 ## Status
 
@@ -11,6 +11,7 @@ _Last updated: December 2, 2026 (History tab added)._
 
 ## Waiting on the commissioner
 
+- **Wager game (Army–Navy, branch `wager-pick`):** the `supabase_migration_wager.sql` columns (`games.is_wager_game`, `picks.wager`) were already applied to the live database on Dec 7, 2026. After the PR is merged and published: open **Week 15** (the auto-created setup week) in Admin, set the label (e.g. "Week 15 · Army–Navy Wager"), the pick deadline to kickoff (Sat Dec 12, 3:00 PM ET), turn the bonus underdog pick off, select the Army–Navy game, press **Wager** on it (forces against the spread), then set Status to Open. Members pick a side and a 1–5 point wager; right is +wager, wrong is -wager, no pick is 0. See the Wager games rule in `CLAUDE.md`.
 - **History tab: run `supabase_migration_history.sql`, then `script/seed-history.sql`, BEFORE publishing** (branch `feature/historical-tab`; both by hand in the Supabase SQL editor, neither has been run). Until then `/api/history` answers `available:false` and the page shows "History is not available yet" (no error). The tables have RLS on and no policies, like the rest; `supabase_rls_lockdown.sql` lists them too.
 - **Run the Lock of the Week migration, then publish** (branch `feature/per-game-point-values`, not pushed yet). The three `alter table ... add column if not exists` statements at the end of `supabase_migration.sql` add `weeks.upset_pick_enabled`, `weeks.lock_of_week_enabled` and `picks.is_lock`. Run them in Supabase before publishing. Then turn on **Lock of the Week** per week in Admin → week → Week settings. New weeks created automatically from the previous one do **not** copy these switches (upset on, lock off): set them each week.
 - **Player props: run `supabase_migration_props.sql`, then `script/seed-week14-props.sql`** (both by hand in the Supabase SQL editor; neither has been run). The first adds `weeks.prop_lock_time` and the `props` / `prop_picks` tables (with RLS on, like `supabase_rls_lockdown.sql`; the lockdown script now lists them too). The seed adds the five Week 14 props (1 point each, FanDuel lines checked Dec 2, 2026 8:30am ET) and looks up the week and games by name; check that every prop found its game (query at the bottom of the file). Week 14's props lock at the earliest selected kickoff (expected Fri Dec 4, 6:00 PM ET, Jacksonville State @ Liberty) unless an admin sets Props lock time on the week page.

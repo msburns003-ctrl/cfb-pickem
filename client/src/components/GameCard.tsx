@@ -5,7 +5,7 @@ import { formatEastern } from "@/lib/time";
 import { Tv, Check, X, Coins, Users, Lock, LockOpen } from "lucide-react";
 import type { Game, LiveScore, Pick, TeamInfo } from "@shared/schema";
 import { TeamLogo } from "@/components/TeamLogo";
-import { livePickStatus, pickResult, gamePointValue, type LivePickStatus, type PickResult } from "@shared/outcome";
+import { livePickStatus, pickResult, gamePointValue, wagerOf, WAGER_MAX, WAGER_MIN, type LivePickStatus, type PickResult } from "@shared/outcome";
 
 function teamLabel(team: string, rank: number | null) {
   return rank ? `#${rank} ${team}` : team;
@@ -73,9 +73,13 @@ interface GameCardProps {
   canToggleLock?: boolean;
   lockPending?: boolean;
   onToggleLock?: () => void;
+  // Wager games (game.isWagerGame): the wager picker is shown once there is a
+  // pick, and disabled once the pick is locked. `onWager` saves a new wager.
+  wagerPending?: boolean;
+  onWager?: (wager: number) => void;
 }
 
-export function GameCard({ game, pick, selectedTeam, locked, kickedOff, live, teamInfo, split, onSelect, lockEnabled, canToggleLock, lockPending, onToggleLock }: GameCardProps) {
+export function GameCard({ game, pick, selectedTeam, locked, kickedOff, live, teamInfo, split, onSelect, lockEnabled, canToggleLock, lockPending, onToggleLock, wagerPending, onWager }: GameCardProps) {
   const isFavoriteAway = game.favoriteTeam === game.awayTeam;
   // Always show the spread as reference info, even for straight-up games —
   // it just isn't the basis for grading unless pickType is "ATS".
@@ -83,7 +87,10 @@ export function GameCard({ game, pick, selectedTeam, locked, kickedOff, live, te
   const homeLine = isFavoriteAway ? `+${game.spread}` : `-${game.spread}`;
 
   const graded = game.status === "final" && pick?.pointsEarned != null;
-  const isLock = !!lockEnabled && pick?.isLock === true;
+  const isWager = game.isWagerGame === true;
+  // A wager game has no lock and no point value; the wager is the stake.
+  const isLock = !isWager && !!lockEnabled && pick?.isLock === true;
+  const wager = wagerOf(pick);
 
   // Before grading, show the saved final score if there is one, else ESPN's.
   const score: LiveScore | undefined = graded
@@ -120,12 +127,17 @@ export function GameCard({ game, pick, selectedTeam, locked, kickedOff, live, te
               <Lock className="h-3 w-3" /> Lock of the Week
             </Badge>
           )}
-          {game.pointValue != null && (
+          {isWager && (
+            <Badge className="gap-1 bg-accent text-accent-foreground text-[10px]" data-testid={`badge-wager-${game.id}`}>
+              <Coins className="h-3 w-3" /> Wager game · risk {WAGER_MIN}–{WAGER_MAX}
+            </Badge>
+          )}
+          {!isWager && game.pointValue != null && (
             <Badge variant="outline" className="text-[10px]" data-testid={`badge-points-${game.id}`}>
               {game.pointValue} pt{game.pointValue === 1 ? "" : "s"}
             </Badge>
           )}
-          {game.isMoneyGame && game.pointValue == null && (
+          {!isWager && game.isMoneyGame && game.pointValue == null && (
             <Badge className="gap-1 bg-accent text-accent-foreground text-[10px]" data-testid={`badge-money-${game.id}`}>
               <Coins className="h-3 w-3" /> Money game · 2pts
             </Badge>
@@ -223,7 +235,41 @@ export function GameCard({ game, pick, selectedTeam, locked, kickedOff, live, te
       {!graded && selectedTeam && !pickStatus && (
         <p className="mt-3 text-xs text-muted-foreground">You picked {selectedTeam}.</p>
       )}
-      {lockEnabled && (isLock || canToggleLock) && (
+      {isWager && pick && (
+        <div className="mt-3 flex flex-col gap-1.5" data-testid={`wager-${game.id}`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium">Your wager</span>
+            <div className="flex gap-1" role="group" aria-label="Wager">
+              {Array.from({ length: WAGER_MAX - WAGER_MIN + 1 }, (_, i) => WAGER_MIN + i).map((n) => (
+                <Button
+                  key={n}
+                  type="button"
+                  size="sm"
+                  variant={wager === n ? "default" : "outline"}
+                  className="h-8 w-9 px-0"
+                  disabled={locked || wagerPending}
+                  aria-pressed={wager === n}
+                  onClick={() => wager !== n && onWager?.(n)}
+                  data-testid={`button-wager-${game.id}-${n}`}
+                >
+                  {n}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <span className="text-xs text-muted-foreground">
+            {graded
+              ? `You risked ${wager} point${wager === 1 ? "" : "s"}.`
+              : `Right: +${wager}. Wrong: -${wager}. Locks at kickoff with your pick.`}
+          </span>
+        </div>
+      )}
+      {isWager && !pick && !locked && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          Pick a side, then choose how many points to risk ({WAGER_MIN}–{WAGER_MAX}). Right adds your wager, wrong subtracts it. No pick scores 0.
+        </p>
+      )}
+      {!isWager && lockEnabled && (isLock || canToggleLock) && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button
             type="button"

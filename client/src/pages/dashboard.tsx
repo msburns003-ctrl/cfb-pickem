@@ -235,6 +235,36 @@ export default function DashboardPage() {
     },
   });
 
+  // Wager games: set how many points (1-5) to risk on the pick. Saved on its
+  // own, like the lock, once the team's save has landed. The server enforces
+  // the range and the kickoff lock; this updates the screen right away and puts
+  // it back if the request fails.
+  const wagerMutation = useMutation({
+    mutationFn: async ({ gameId, wager }: { gameId: number; wager: number }) => {
+      await pickSaves.current.get(gameId)?.done;
+      return apiRequest("POST", `/api/weeks/${activeWeekId}/wager`, { gameId, wager });
+    },
+    onMutate: async ({ gameId, wager }) => {
+      const dashKey = [`/api/weeks/${activeWeekId}/dashboard`];
+      await queryClient.cancelQueries({ queryKey: dashKey });
+      const previous = queryClient.getQueryData<DashboardResponse>(dashKey);
+      if (previous) {
+        queryClient.setQueryData<DashboardResponse>(dashKey, {
+          ...previous,
+          myPicks: previous.myPicks.map((p) => (p.gameId === gameId ? { ...p, wager } : p)),
+        });
+      }
+      return { previous };
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.previous) queryClient.setQueryData([`/api/weeks/${activeWeekId}/dashboard`], ctx.previous);
+      toast({ title: "Couldn't save your wager", description: err instanceof Error ? err.message : undefined, variant: "destructive" });
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: [`/api/weeks/${activeWeekId}/dashboard`] });
+    },
+  });
+
   // Player props save as soon as Over/Under is tapped (changeable until the
   // props lock). Optimistic, rolled back if the server says no.
   const propMutation = useMutation({
@@ -412,6 +442,8 @@ export default function DashboardPage() {
                   })}
                   lockPending={lockMutation.isPending}
                   onToggleLock={() => void toggleLock(game)}
+                  wagerPending={wagerMutation.isPending}
+                  onWager={(wager) => wagerMutation.mutate({ gameId: game.id, wager })}
                 />
               );
             })}

@@ -121,6 +121,7 @@ export interface IStorage {
   listPicksByUser(userId: number, weekId: number): Promise<Pick[]>;
   getPick(gameId: number, userId: number): Promise<Pick | undefined>;
   upsertPick(pick: InsertPick): Promise<Pick>;
+  setPickWager(gameId: number, userId: number, wager: number): Promise<Pick | undefined>;
   updatePick(id: number, fields: Partial<Pick>): Promise<Pick | undefined>;
   setPickLock(weekId: number, userId: number, gameId: number | null): Promise<void>;
   batchUpdatePicks(updates: Array<{ id: number } & Partial<Pick>>): Promise<void>;
@@ -369,6 +370,21 @@ export class DatabaseStorage implements IStorage {
       .single();
     assertNoError(error, "upsertPick");
     return rowToCamel<Pick>(data)!;
+  }
+  /**
+   * Sets the wager on a member's existing pick for a wager game, in one
+   * request. Returns undefined when they have no pick on that game yet.
+   */
+  async setPickWager(gameId: number, userId: number, wager: number): Promise<Pick | undefined> {
+    const { data, error } = await supabase
+      .from("picks")
+      .update({ wager })
+      .eq("game_id", gameId)
+      .eq("user_id", userId)
+      .select()
+      .maybeSingle();
+    assertNoError(error, "setPickWager");
+    return rowToCamel<Pick>(data);
   }
   async updatePick(id: number, fields: Partial<Pick>): Promise<Pick | undefined> {
     const payload = objectToSnake(fields);

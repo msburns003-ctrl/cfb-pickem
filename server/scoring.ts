@@ -24,7 +24,7 @@ import {
   CRISTO_BALL_PLAYOFF_TEAM_POINTS,
   CRISTO_BALL_PLAYOFF_TEAM_COUNT,
 } from "@shared/schema";
-import { outcomeFromScores, coveringTeam, upsetPickPoints, gamePointValue, pickPoints, propResultFor } from "@shared/outcome";
+import { outcomeFromScores, coveringTeam, upsetPickPoints, scorePick, propResultFor } from "@shared/outcome";
 
 export const ATS_THRESHOLD = 5.5; // spread magnitude above which a pick is ATS instead of straight-up
 
@@ -39,7 +39,12 @@ export function computePickType(spread: number): "SU" | "ATS" {
  * week where every game is against the spread), and a small spread must not
  * silently flip them back to straight up.
  */
-export function pickTypeAfterSpreadChange(game: { pickType: "SU" | "ATS"; pointValue?: number | null }, newSpread: number): "SU" | "ATS" {
+export function pickTypeAfterSpreadChange(
+  game: { pickType: "SU" | "ATS"; pointValue?: number | null; isWagerGame?: boolean },
+  newSpread: number,
+): "SU" | "ATS" {
+  // A wager game is always against the spread, however small the line gets.
+  if (game.isWagerGame === true) return "ATS";
   if (game.pointValue != null && game.pickType === "ATS") return "ATS";
   return computePickType(newSpread);
 }
@@ -79,7 +84,7 @@ export async function assignMoneyGames(weekId: number): Promise<void> {
   }
   const moneyGameIds = new Set(
     selectedGames
-      .filter((g) => g.pointValue == null)
+      .filter((g) => g.pointValue == null && g.isWagerGame !== true)
       // Ties go to the earlier-imported game (sortOrder), as before games were
       // listed by kickoff, so list order never changes which game is chosen.
       .sort((a, b) => (splitDiff.get(a.id) ?? 0) - (splitDiff.get(b.id) ?? 0) || a.sortOrder - b.sortOrder)
@@ -178,7 +183,6 @@ export async function gradeCompletedGames(weekId: number): Promise<GradeComplete
     gameUpdates.push({ id: game.id, winner: result.winner ?? null, atsResult: result.atsResult });
 
     const gamePicks = weekPicks.filter((p) => p.gameId === game.id);
-    const base = gamePointValue(game);
     for (const pick of gamePicks) {
       let isCorrect: boolean;
       if (result.atsResult === "push") {
@@ -191,8 +195,9 @@ export async function gradeCompletedGames(weekId: number): Promise<GradeComplete
       }
       const outcome = result.atsResult === "push" ? "push" : isCorrect ? "win" : "loss";
       // is_lock is ignored in weeks without the feature, so earlier weeks
-      // grade exactly as before. A lost lock scores below zero.
-      const pointsEarned = pickPoints(base, outcome, lockWeek && pick.isLock === true);
+      // grade exactly as before. A lost lock scores below zero. A wager game
+      // scores +wager or -wager instead (see scorePick).
+      const pointsEarned = scorePick(game, pick, outcome, lockWeek);
       pickUpdates.push({ id: pick.id, isCorrect, pointsEarned });
     }
   }

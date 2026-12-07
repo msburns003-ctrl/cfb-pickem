@@ -214,7 +214,9 @@ export default function GridPage() {
                           <span title={`${g.awayTeam} @ ${g.homeTeam}`}>
                             {headerTeam(g.awayTeam, g.awayRank)} @ {headerTeam(g.homeTeam, g.homeRank)}
                           </span>
-                          {g.pointValue != null ? (
+                          {g.isWagerGame ? (
+                            <Badge variant="outline" className="ml-1">Wager 1–5</Badge>
+                          ) : g.pointValue != null ? (
                             <Badge variant="outline" className="ml-1">{g.pointValue} pt{g.pointValue === 1 ? "" : "s"}</Badge>
                           ) : (
                             g.isMoneyGame && <Badge variant="outline" className="ml-1 text-accent">$</Badge>
@@ -353,6 +355,11 @@ export default function GridPage() {
                             )}
                           >
                             {pick ? teamCell(pick.selectedTeam) : <span className="text-muted-foreground">—</span>}
+                            {g.isWagerGame && pick?.wager != null && (
+                              <span className="ml-1 text-xs font-semibold" title={`Wager: ${pick.wager} point${pick.wager === 1 ? "" : "s"}`} data-testid={`text-wager-${row.userId}-${g.id}`}>
+                                ×{pick.wager}
+                              </span>
+                            )}
                             {lockWeek && pick?.isLock && (
                               <Lock className="ml-1 inline h-3 w-3 align-middle text-amber-600 dark:text-amber-400" aria-label="Lock of the Week" />
                             )}

@@ -76,7 +76,7 @@ export const fake = {
       .map((g) => ({ ...g })),
   createGames: async (games: Partial<Game>[]) =>
     games.map((g) => {
-      const created = { id: nextId++, awayScore: null, homeScore: null, winner: null, atsResult: null, isMoneyGame: false, pointValue: null, ...g } as Game;
+      const created = { id: nextId++, awayScore: null, homeScore: null, winner: null, atsResult: null, isMoneyGame: false, pointValue: null, isWagerGame: false, ...g } as Game;
       db.games.push(created);
       return created;
     }),
@@ -100,6 +100,11 @@ export const fake = {
     const existing = db.picks.find((p) => p.gameId === input.gameId && p.userId === input.userId);
     if (existing) return Object.assign(existing, input);
     return pick({ id: nextId++, ...input });
+  },
+  setPickWager: async (gameId: number, userId: number, wager: number) => {
+    const existing = db.picks.find((p) => p.gameId === gameId && p.userId === userId);
+    if (existing) existing.wager = wager;
+    return existing;
   },
   setPickLock: async (weekId: number, userId: number, gameId: number | null) => {
     const ids = gameIdsOfWeek(weekId);
@@ -226,6 +231,7 @@ export function game(fields: Partial<Game> & { id: number; weekId: number; awayT
     atsResult: null,
     isMoneyGame: false,
     pointValue: null,
+    isWagerGame: false,
     ...fields,
   };
   db.games.push(g);
