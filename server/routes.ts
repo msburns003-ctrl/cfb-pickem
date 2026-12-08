@@ -19,6 +19,8 @@ import {
   gradeCristoBallEntry,
   cristoBallProgress,
 } from "./scoring";
+import { buildCristoBallProgress } from "./cristoball-progress";
+import { CRISTO_BALL_CONTENDERS } from "./cristoball-config";
 import { WAGER_MAX, WAGER_MIN, isValidWager, propCapMs, propClosed, propLockMs, wagerOf } from "@shared/outcome";
 import { insertPropSchema, insertWeekSchema, type InsertWeek, type Week, insertCristoBallEntrySchema, insertCristoBallResultsSchema, insertCristoBallLockDeadlineSchema } from "@shared/schema";
 import { checkGamesForWeek, getLiveScoresForWeek } from "./scores";
@@ -629,6 +631,31 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
           }
         : null;
     res.json({ seasonYear, entry: entry ?? null, locked, lockDeadline, results: actuals });
+  });
+
+  // Progress view: what is decided, what is open, and every player's points
+  // now and the most they could still reach. Only after entries lock, since it
+  // shows everyone's remaining picks.
+  app.get("/api/cristoball/progress", requireAuth, async (_req, res) => {
+    const seasonYear = await getCurrentSeasonYear();
+    const [lockDeadline, results, entries, users] = await Promise.all([
+      getCristoBallLockDeadline(seasonYear),
+      storage.getCristoBallResults(seasonYear),
+      storage.listCristoBallEntries(seasonYear),
+      storage.listUsers(),
+    ]);
+    const locked = lockDeadline != null && Date.now() >= new Date(lockDeadline).getTime();
+    if (!locked) return res.status(403).json({ message: "Cristo-Ball progress opens once picks are locked" });
+    if (!results) return res.status(404).json({ message: "No Cristo-Ball results yet" });
+    res.json(
+      buildCristoBallProgress({
+        seasonYear,
+        results,
+        entries,
+        users: users.map((u) => ({ id: u.id, name: u.name })),
+        contenders: CRISTO_BALL_CONTENDERS[seasonYear],
+      }),
+    );
   });
 
   app.post("/api/cristoball/me", requireAuth, async (req, res) => {
