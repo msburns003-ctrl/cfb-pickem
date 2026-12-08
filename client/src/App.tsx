@@ -86,6 +86,11 @@ function AppRouter() {
           <ProfilePage />
         </Protected>
       </Route>
+      <Route path="/cristoball/progress">
+        <Protected>
+          <CristoBallPage />
+        </Protected>
+      </Route>
       <Route path="/cristoball">
         <Protected>
           <CristoBallPage />

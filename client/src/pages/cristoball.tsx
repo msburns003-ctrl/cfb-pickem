@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
+import { useLocation } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRoute } from "wouter";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { CristoBallProgress } from "@/components/CristoBallProgress";
 import { apiRequest } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -83,6 +87,28 @@ function emptyPlayoffPicks(existing?: string[]): string[] {
 }
 
 export default function CristoBallPage() {
+  const [showProgress] = useRoute("/cristoball/progress");
+  return (
+    <div className="flex flex-col gap-6">
+      <CristoBallTabs showProgress={showProgress} />
+      {showProgress ? <CristoBallProgress /> : <CristoBallEntryForm />}
+    </div>
+  );
+}
+
+function CristoBallTabs({ showProgress }: { showProgress: boolean }) {
+  const [, navigate] = useLocation();
+  return (
+    <Tabs value={showProgress ? "progress" : "picks"} onValueChange={(v) => navigate(v === "progress" ? "/cristoball/progress" : "/cristoball", { replace: true })}>
+      <TabsList className="grid w-full grid-cols-2" data-testid="cristoball-tabs">
+        <TabsTrigger value="picks" data-testid="tab-cristoball-picks">My picks</TabsTrigger>
+        <TabsTrigger value="progress" data-testid="tab-cristoball-progress">Progress</TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+}
+
+function CristoBallEntryForm() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { data, isLoading } = useQuery<CristoBallMeResponse>({ queryKey: ["/api/cristoball/me"] });
