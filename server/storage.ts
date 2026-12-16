@@ -16,6 +16,7 @@ import type {
   InsertCristoBallEntry,
   CristoBallResults,
   InsertCristoBallResults,
+  PlayoffPotEntry,
 } from "@shared/schema";
 import type {
   HistoricalSeason,
@@ -106,6 +107,10 @@ export interface IStorage {
   createWeek(week: InsertWeek): Promise<Week>;
   updateWeek(id: number, fields: Partial<Week>): Promise<Week | undefined>;
   deleteWeek(id: number): Promise<void>;
+
+  // playoff side pot (empty when the table doesn't exist yet)
+  listPlayoffPotEntries(seasonYear: number): Promise<PlayoffPotEntry[]>;
+  setPlayoffPotPaid(userId: number, seasonYear: number, paid: boolean): Promise<PlayoffPotEntry>;
 
   // games
   listGamesByWeek(weekId: number): Promise<Game[]>;
@@ -235,6 +240,26 @@ export class DatabaseStorage implements IStorage {
     const { data, error } = await supabase.from("weeks").update(payload).eq("id", id).select().maybeSingle();
     assertNoError(error, "updateWeek");
     return rowToCamel<Week>(data);
+  }
+  async listPlayoffPotEntries(seasonYear: number): Promise<PlayoffPotEntry[]> {
+    const { data, error } = await supabase.from("playoff_pot_entries").select("*").eq("season_year", seasonYear);
+    if (isMissingTable(error)) return [];
+    assertNoError(error, "listPlayoffPotEntries");
+    return rowsToCamel<PlayoffPotEntry>(data);
+  }
+  async setPlayoffPotPaid(userId: number, seasonYear: number, paid: boolean): Promise<PlayoffPotEntry> {
+    const { data, error } = await supabase
+      .from("playoff_pot_entries")
+      .upsert(objectToSnake({ userId, seasonYear, paid }), { onConflict: "season_year,user_id" })
+      .select()
+      .single();
+    if (isMissingTable(error)) {
+      const err = new Error("Playoff pot isn't set up yet. Run supabase_migration_playoff.sql in the Supabase SQL editor.");
+      (err as Error & { status: number }).status = 503;
+      throw err;
+    }
+    assertNoError(error, "setPlayoffPotPaid");
+    return rowToCamel<PlayoffPotEntry>(data)!;
   }
   async deleteWeek(id: number): Promise<void> {
     // Cascade manually: picks reference games (not weeks directly), so resolve

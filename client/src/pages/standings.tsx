@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { LeagueLeaders } from "@/components/LeagueLeaders";
+import { PlayoffStandings } from "@/components/PlayoffStandings";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { BarChart3, Trophy, DollarSign, CheckCircle2, Circle, ArrowUp, ArrowDown, Minus } from "lucide-react";
@@ -81,7 +83,7 @@ const STICKY_MEMBER = "sticky left-24 z-10 shadow-[1px_0_0_0_hsl(var(--card-bord
 const STICKY_TOTAL = "sticky right-0 z-10 shadow-[-1px_0_0_0_hsl(var(--card-border))]";
 const YOU_SOLID_BG = "bg-[color-mix(in_srgb,hsl(var(--primary))_5%,hsl(var(--background)))]";
 
-export default function StandingsPage() {
+function SeasonStandings() {
   const { user } = useAuth();
   const { data, isLoading } = useQuery<StandingsResponse>({ queryKey: ["/api/standings"] });
   const { data: stats } = useQuery<SeasonStatsResponse>({ queryKey: ["/api/stats"] });
@@ -295,5 +297,29 @@ export default function StandingsPage() {
       </div>
       )}
     </div>
+  );
+}
+
+export default function StandingsPage() {
+  const [location, setLocation] = useLocation();
+  const tab = location === "/standings/playoff" ? "playoff" : "season";
+
+  return (
+    <Tabs value={tab} onValueChange={(value) => setLocation(value === "playoff" ? "/standings/playoff" : "/standings")}>
+      <TabsList className="grid w-full grid-cols-2" data-testid="standings-tabs">
+        <TabsTrigger value="season" data-testid="tab-standings-season">
+          Season
+        </TabsTrigger>
+        <TabsTrigger value="playoff" data-testid="tab-standings-playoff">
+          Playoff
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="season" className="mt-4">
+        <SeasonStandings />
+      </TabsContent>
+      <TabsContent value="playoff" className="mt-4">
+        <PlayoffStandings />
+      </TabsContent>
+    </Tabs>
   );
 }

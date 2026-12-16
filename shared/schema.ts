@@ -50,6 +50,11 @@ export interface Week {
   // game's kickoff, never later than this (if set) or the pick deadline;
   // see `propLockMs` in shared/outcome.ts.
   propLockTime: string | null;
+  // College Football Playoff week. Graded game picks in these weeks are the
+  // playoff side pot (`shared/playoff.ts`). Read as `=== true` so a database
+  // that hasn't had the migration yet behaves as a regular week. Grading
+  // itself does not look at this flag.
+  isPlayoff: boolean;
 }
 
 export const insertWeekSchema = z.object({
@@ -65,8 +70,17 @@ export const insertWeekSchema = z.object({
   upsetPickEnabled: z.boolean().optional(),
   lockOfWeekEnabled: z.boolean().optional(),
   propLockTime: z.string().nullable().optional(),
+  isPlayoff: z.boolean().optional(),
 });
 export type InsertWeek = z.infer<typeof insertWeekSchema>;
+
+// ---------- Playoff side pot (one row per member per season) ----------
+export interface PlayoffPotEntry {
+  id: number;
+  userId: number;
+  seasonYear: number;
+  paid: boolean;
+}
 
 // ---------- Games ----------
 export type PickType = "SU" | "ATS";

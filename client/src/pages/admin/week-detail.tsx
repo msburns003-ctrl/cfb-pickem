@@ -96,6 +96,7 @@ export default function AdminWeekDetailPage() {
     onSuccess: () => {
       invalidate();
       queryClient.invalidateQueries({ queryKey: ["/api/weeks"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/playoff/standings"] });
     },
     onError: (err) =>
       toast({ title: "Couldn't update the week", description: err instanceof Error ? err.message : undefined, variant: "destructive" }),
@@ -157,6 +158,7 @@ export default function AdminWeekDetailPage() {
     onSuccess: (result) => {
       invalidate();
       queryClient.invalidateQueries({ queryKey: ["/api/standings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/playoff/standings"] });
       const gradedCount = result.gradedGameIds.length;
       const pendingCount = result.pendingGameIds.length;
       toast({
@@ -362,6 +364,19 @@ export default function AdminWeekDetailPage() {
             </div>
             <p className="text-xs text-muted-foreground">
               Each member locks one pick: double points if right, minus the base if wrong. Turns money games off. Can't be changed once picks are graded.
+            </p>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2">
+              <Switch
+                checked={week.isPlayoff === true}
+                onCheckedChange={(checked) => updateWeekMutation.mutate({ isPlayoff: checked })}
+                data-testid="switch-playoff-week"
+              />
+              <Label>College Football Playoff week</Label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Graded game picks from this week count in the playoff side pot, and still count in the season standings. Set each game's points: round 1 is 2, quarterfinals 3, semifinals 4, the national title 5.
             </p>
           </div>
           <div className="flex flex-col gap-1.5">

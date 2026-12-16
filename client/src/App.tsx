@@ -61,6 +61,11 @@ function AppRouter() {
           <DashboardPage />
         </Protected>
       </Route>
+      <Route path="/standings/playoff">
+        <Protected>
+          <StandingsPage />
+        </Protected>
+      </Route>
       <Route path="/standings">
         <Protected>
           <StandingsPage />

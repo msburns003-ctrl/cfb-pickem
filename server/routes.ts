@@ -13,6 +13,7 @@ import {
   computeStandings,
   loadWeekPickData,
   computeSeasonStats,
+  mapWithConcurrency,
   ATS_THRESHOLD,
   getCurrentSeasonYear,
   getCristoBallLockDeadline,
@@ -31,6 +32,7 @@ import { supabaseConnectionStatus } from "./supabase";
 import { clearLoginFailures, lockoutMessage, loginLocked, recordLoginFailure } from "./rate-limit";
 import { passwordResetEnabled, requestPasswordReset, verifyResetToken } from "./password-reset";
 import { computeHistory, type CurrentSeasonInput } from "@shared/history";
+import { computePlayoffStandings } from "@shared/playoff";
 import { z } from "zod";
 import { cached, invalidate, keys, prefixes, cacheStats } from "./cache";
 
@@ -555,6 +557,34 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     res.json(payload);
   });
 
+  // Playoff side pot. Same login requirement and cache lifetime as season
+  // standings, and invalidated with them (the key sits under that prefix).
+  app.get("/api/playoff/standings", requireAuth, async (_req, res) => {
+    const payload = await cached(keys.playoffStandings(), 30_000, async () => {
+      const seasonYear = await getCurrentSeasonYear();
+      const [users, weeks, entries] = await Promise.all([
+        storage.listUsers(),
+        storage.listWeeks(),
+        storage.listPlayoffPotEntries(seasonYear),
+      ]);
+      const paid = new Set(entries.filter((entry) => entry.paid).map((entry) => entry.userId));
+      const playoffWeeks = weeks.filter((week) => week.seasonYear === seasonYear && week.isPlayoff === true);
+      const pickLists = await mapWithConcurrency(playoffWeeks, 6, (week) => storage.listPicksByWeek(week.id));
+      // Same members as season standings, including anyone hidden from the
+      // weekly grid. That flag only drops a row from the grid.
+      return computePlayoffStandings({
+        seasonYear,
+        players: users.map((user) => ({ userId: user.id, name: user.name, paid: paid.has(user.id) })),
+        weeks: playoffWeeks.map((week, index) => ({
+          seasonYear: week.seasonYear,
+          isPlayoff: true,
+          picks: pickLists[index],
+        })),
+      });
+    });
+    res.json(payload);
+  });
+
   // ---------------- HISTORY ----------------
   // Read-only. Past seasons come from the historical_* tables (hand-loaded);
   // the in-progress season contributes its graded weekly points from the live
@@ -979,9 +1009,21 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   }
 
   // ---------------- ADMIN: MEMBERS ----------------
+  // Attaches this season's playoff buy-in. A missing table (migration not run
+  // yet) reads as nobody paid, so the members page still loads.
+  async function withPlayoffPot<T extends { id: number }>(members: T[]) {
+    const seasonYear = await getCurrentSeasonYear();
+    const entries = await storage.listPlayoffPotEntries(seasonYear);
+    const paid = new Set(entries.filter((entry) => entry.paid).map((entry) => entry.userId));
+    return {
+      seasonYear,
+      members: members.map((member) => ({ ...member, playoffPotPaid: paid.has(member.id) })),
+    };
+  }
+
   app.get("/api/admin/members", requireAdmin, async (_req, res) => {
     const members = await storage.listUsers();
-    res.json({ members: members.map(toPublicUser) });
+    res.json(await withPlayoffPot(members.map(toPublicUser)));
   });
 
   app.post("/api/admin/members", requireAdmin, async (req, res) => {
@@ -1008,12 +1050,26 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       email: z.string().email().optional(),
       isAdmin: z.boolean().optional(),
       hiddenFromGrid: z.boolean().optional(),
+      // This season's $30 playoff side pot. Not a column on users.
+      playoffPotPaid: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid fields" });
-    const updated = await storage.updateUser(Number(req.params.id), parsed.data);
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid member" });
+    const { playoffPotPaid, ...userFields } = parsed.data;
+    let updated = await storage.getUser(id);
     if (!updated) return res.status(404).json({ message: "Member not found" });
-    res.json({ member: toPublicUser(updated) });
+    if (Object.keys(userFields).length > 0) {
+      const saved = await storage.updateUser(id, userFields);
+      if (!saved) return res.status(404).json({ message: "Member not found" });
+      updated = saved;
+    }
+    if (playoffPotPaid !== undefined) {
+      await storage.setPlayoffPotPaid(id, await getCurrentSeasonYear(), playoffPotPaid);
+    }
+    const body = await withPlayoffPot([toPublicUser(updated)]);
+    res.json({ member: body.members[0], seasonYear: body.seasonYear });
   });
 
   app.delete("/api/admin/members/:id", requireAdmin, async (req, res) => {
@@ -1050,6 +1106,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       payoutPaid: z.boolean().optional(),
       upsetPickEnabled: z.boolean().optional(),
       lockOfWeekEnabled: z.boolean().optional(),
+      isPlayoff: z.boolean().optional(),
       // Optional ISO cap on prop locks (each prop locks at its game's kickoff, never later than this or the pick deadline); null removes the cap.
       propLockTime: z.string().refine((s) => !Number.isNaN(Date.parse(s))).nullable().optional(),
     });

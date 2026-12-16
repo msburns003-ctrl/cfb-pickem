@@ -30,7 +30,8 @@ create table if not exists weeks (
   money_games_assigned boolean not null default false,
   upset_pick_enabled boolean not null default true,
   lock_of_week_enabled boolean not null default false,
-  prop_lock_time text
+  prop_lock_time text,
+  is_playoff boolean not null default false
 );
 
 create table if not exists games (
@@ -116,6 +117,8 @@ alter table weeks add column if not exists upset_pick_enabled boolean not null d
 alter table weeks add column if not exists lock_of_week_enabled boolean not null default false;
 alter table picks add column if not exists is_lock boolean not null default false;
 alter table weeks add column if not exists prop_lock_time text;
+-- Playoff weeks (false = a regular week). Also in supabase_migration_playoff.sql.
+alter table weeks add column if not exists is_playoff boolean not null default false;
 -- Per-game point values (null = legacy: 2 for a money game, else 1).
 -- Also in supabase_migration_point_value.sql (standalone).
 alter table games add column if not exists point_value integer;
@@ -159,5 +162,17 @@ create table if not exists cristo_ball_results (
   actual_tiebreaker integer,
   graded_at timestamptz
 );
+
+-- Playoff side pot buy-in, one row per member per season. See
+-- supabase_migration_playoff.sql (standalone, same SQL, plus the lockdown).
+create table if not exists playoff_pot_entries (
+  id serial primary key,
+  user_id integer not null references users(id) on delete cascade,
+  season_year integer not null,
+  paid boolean not null default false,
+  unique (season_year, user_id)
+);
+
+create index if not exists playoff_pot_entries_user_id_idx on playoff_pot_entries (user_id);
 
 -- RLS is intentionally not disabled here. See supabase_rls_lockdown.sql.

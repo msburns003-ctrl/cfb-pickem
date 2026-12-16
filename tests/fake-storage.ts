@@ -1,7 +1,7 @@
 // In-memory stand-in for server/storage.ts so tests never touch Supabase.
 // Tests mock "../server/storage" with `fake` and fill `db` directly.
 import type { HistoricalPlayer, HistoricalResult, HistoricalSeason, HistoricalWeeklyScore, PlayerAlias } from "@shared/history";
-import type { CristoBallEntry, CristoBallResults, Game, Pick, Prop, PropPick, UpsetPick, User, Week } from "@shared/schema";
+import type { CristoBallEntry, CristoBallResults, Game, Pick, PlayoffPotEntry, Prop, PropPick, UpsetPick, User, Week } from "@shared/schema";
 
 export const db = {
   users: [] as User[],
@@ -18,6 +18,7 @@ export const db = {
   historyAliases: [] as PlayerAlias[],
   historyResults: [] as HistoricalResult[],
   historyWeekly: [] as HistoricalWeeklyScore[],
+  playoffPot: [] as PlayoffPotEntry[],
 };
 
 let nextId = 1000;
@@ -37,6 +38,7 @@ export function resetDb() {
   db.historyAliases = [];
   db.historyResults = [];
   db.historyWeekly = [];
+  db.playoffPot = [];
 }
 
 function update<T extends { id: number }>(rows: T[], id: number, fields: Partial<T>): T | undefined {
@@ -59,11 +61,22 @@ export const fake = {
   getUserByToken: async (token: string) => db.users.find((u) => !!token && u.authToken === token),
   getUser: async (id: number) => db.users.find((u) => u.id === id),
   updateUser: async (id: number, fields: Partial<User>) => update(db.users, id, fields),
+  listPlayoffPotEntries: async (seasonYear: number) => db.playoffPot.filter((e) => e.seasonYear === seasonYear).map((e) => ({ ...e })),
+  setPlayoffPotPaid: async (userId: number, seasonYear: number, paid: boolean) => {
+    const existing = db.playoffPot.find((e) => e.userId === userId && e.seasonYear === seasonYear);
+    if (existing) {
+      existing.paid = paid;
+      return { ...existing };
+    }
+    const created: PlayoffPotEntry = { id: nextId++, userId, seasonYear, paid };
+    db.playoffPot.push(created);
+    return { ...created };
+  },
 
   listWeeks: async () => [...db.weeks].sort((a, b) => b.seasonYear - a.seasonYear || b.weekNumber - a.weekNumber),
   getWeek: async (id: number) => db.weeks.find((w) => w.id === id),
   createWeek: async (week: Partial<Week>) => {
-    const created = { id: nextId++, moneyGameCount: 2, status: "setup", payoutAmount: null, payoutPaid: false, moneyGamesAssigned: false, upsetPickEnabled: true, lockOfWeekEnabled: false, propLockTime: null, ...week } as Week;
+    const created = { id: nextId++, moneyGameCount: 2, status: "setup", payoutAmount: null, payoutPaid: false, moneyGamesAssigned: false, upsetPickEnabled: true, lockOfWeekEnabled: false, propLockTime: null, isPlayoff: false, ...week } as Week;
     db.weeks.push(created);
     return created;
   },
@@ -208,6 +221,7 @@ export function week(fields: Partial<Week> & { id: number }): Week {
     payoutAmount: null,
     payoutPaid: false,
     moneyGamesAssigned: true,
+    isPlayoff: false,
     ...fields,
   };
   db.weeks.push(w);
