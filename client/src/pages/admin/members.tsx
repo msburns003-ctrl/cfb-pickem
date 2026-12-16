@@ -11,15 +11,17 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, KeyRound, Trash2, Pencil } from "lucide-react";
 import type { PublicUser } from "@shared/schema";
 
+type MemberRow = PublicUser & { playoffPotPaid?: boolean };
+
 export default function AdminMembersPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { data } = useQuery<{ members: PublicUser[] }>({ queryKey: ["/api/admin/members"] });
+  const { data } = useQuery<{ members: MemberRow[] }>({ queryKey: ["/api/admin/members"] });
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [credentials, setCredentials] = useState<{ email: string; tempPassword: string } | null>(null);
-  const [renameTarget, setRenameTarget] = useState<PublicUser | null>(null);
+  const [renameTarget, setRenameTarget] = useState<MemberRow | null>(null);
   const [renameValue, setRenameValue] = useState("");
 
   const addMutation = useMutation({
@@ -66,6 +68,19 @@ export default function AdminMembersPage() {
   // Booted / bought-out members: hides them from the weekly picks grid (and
   // its PDF export) while leaving standings, login, and their historical
   // picks untouched.
+  const potMutation = useMutation({
+    mutationFn: async ({ id, playoffPotPaid }: { id: number; playoffPotPaid: boolean }) => {
+      const res = await apiRequest("PATCH", `/api/admin/members/${id}`, { playoffPotPaid });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/members"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/playoff/standings"] });
+    },
+    onError: (err) =>
+      toast({ title: "Couldn't update the playoff pot", description: err instanceof Error ? err.message : undefined, variant: "destructive" }),
+  });
+
   const gridVisibilityMutation = useMutation({
     mutationFn: async ({ id, hiddenFromGrid }: { id: number; hiddenFromGrid: boolean }) => {
       const res = await apiRequest("PATCH", `/api/admin/members/${id}`, { hiddenFromGrid });
@@ -123,8 +138,8 @@ export default function AdminMembersPage() {
 
       <div className="flex flex-col gap-2">
         {members.map((m) => (
-          <div key={m.id} className="flex items-center justify-between rounded-lg border border-card-border bg-card p-3" data-testid={`row-member-${m.id}`}>
-            <div>
+          <div key={m.id} className="flex flex-col gap-3 rounded-lg border border-card-border bg-card p-3 sm:flex-row sm:items-center sm:justify-between" data-testid={`row-member-${m.id}`}>
+            <div className="min-w-0">
               <p className="font-medium">
                 {m.name} {m.isAdmin && <Badge variant="outline" className="ml-1 text-[10px]">Admin</Badge>}
                 {m.hiddenFromGrid && (
@@ -132,10 +147,27 @@ export default function AdminMembersPage() {
                     Hidden from grid
                   </Badge>
                 )}
+                {m.playoffPotPaid && (
+                  <Badge variant="secondary" className="ml-1 text-[10px]">
+                    In the pot
+                  </Badge>
+                )}
               </p>
               <p className="text-xs text-muted-foreground">{m.email}</p>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div
+                className="flex items-center gap-1.5"
+                title="Paid the $30 playoff side pot for this season. Only an admin can change this."
+              >
+                <Switch
+                  checked={m.playoffPotPaid === true}
+                  onCheckedChange={(checked) => potMutation.mutate({ id: m.id, playoffPotPaid: checked })}
+                  disabled={potMutation.isPending}
+                  data-testid={`switch-playoff-pot-${m.id}`}
+                />
+                <span className="text-xs text-muted-foreground whitespace-nowrap">Playoff pot</span>
+              </div>
               <div
                 className="flex items-center gap-1.5"
                 title="Excludes this member from the weekly picks grid and its PDF export. Standings and their login are unaffected."

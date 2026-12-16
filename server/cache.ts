@@ -122,6 +122,8 @@ export function cacheStats() {
 // ---------------------------------------------------------------------------
 export const keys = {
   standings: () => "standings:v1",
+  // Under the standings prefix so grading and admin writes refresh it too.
+  playoffStandings: () => "standings:playoff:v1",
   grid: (weekId: number) => `grid:v1:${weekId}`,
   dashboard: (userId: number, weekId: number) =>
     `dashboard:v1:${userId}:${weekId}`,

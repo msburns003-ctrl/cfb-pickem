@@ -2,15 +2,16 @@
 
 Living notes so a new session (or person) can pick up where the last one left off. `CLAUDE.md` holds the rules; this file holds the state. Update it when something here changes.
 
-_Last updated: December 7, 2026 (wager games added)._
+_Last updated: December 16, 2026 (playoff side pot added)._
 
 ## Status
 
 - All work through pull request #21 is merged into `main`. **Pushing to GitHub doesn't update the live site** — it changes only when the commissioner publishes through Perplexity Computer. Check with the commissioner what has been published before assuming something is live.
-- CI (`.github/workflows/ci.yml`) runs type check, 167 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
+- CI (`.github/workflows/ci.yml`) runs type check, 209 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
 
 ## Waiting on the commissioner
 
+- **Playoff side pot:** run `supabase_migration_playoff.sql` in the Supabase SQL editor before publishing (adds `weeks.is_playoff`, default false, and `playoff_pot_entries`). It has not been run. After publish: on each CFP week, Admin → that week → turn on **College Football Playoff week**, and set each game's point value (round 1 = 2, quarterfinals = 3, semifinals = 4, national title = 5). As players pay $30, Admin → Members → turn on **Playoff pot**. The pot is $300 plus $30 times the number of paid players, ranked on playoff game points only. Those points still count in season standings. Upset picks and props do not count in the pot.
 - **Wager game (Army–Navy, branch `wager-pick`):** the `supabase_migration_wager.sql` columns (`games.is_wager_game`, `picks.wager`) were already applied to the live database on Dec 7, 2026. After the PR is merged and published: open **Week 15** (the auto-created setup week) in Admin, set the label (e.g. "Week 15 · Army–Navy Wager"), the pick deadline to kickoff (Sat Dec 12, 3:00 PM ET), turn the bonus underdog pick off, select the Army–Navy game, press **Wager** on it (forces against the spread), then set Status to Open. Members pick a side and a 1–5 point wager; right is +wager, wrong is -wager, no pick is 0. See the Wager games rule in `CLAUDE.md`.
 - **History tab: run `supabase_migration_history.sql`, then `script/seed-history.sql`, BEFORE publishing** (branch `feature/historical-tab`; both by hand in the Supabase SQL editor, neither has been run). Until then `/api/history` answers `available:false` and the page shows "History is not available yet" (no error). The tables have RLS on and no policies, like the rest; `supabase_rls_lockdown.sql` lists them too.
 - **Run the Lock of the Week migration, then publish** (branch `feature/per-game-point-values`, not pushed yet). The three `alter table ... add column if not exists` statements at the end of `supabase_migration.sql` add `weeks.upset_pick_enabled`, `weeks.lock_of_week_enabled` and `picks.is_lock`. Run them in Supabase before publishing. Then turn on **Lock of the Week** per week in Admin → week → Week settings. New weeks created automatically from the previous one do **not** copy these switches (upset on, lock off): set them each week.
@@ -35,6 +36,8 @@ ESPN is blocked from the dev environment, so these were tested only with stubbed
 - **Scoring unranked games:** score checks now request every FBS game (`groups=80`). Confirm unranked slate games grade automatically.
 
 ## Decisions and trade-offs
+
+- **Playoff side pot** (Dec 16): `weeks.is_playoff` marks a week. The side pot sums `picks.points_earned` on those weeks for the current season only (the same points grading already stored from `games.point_value`). Upset picks and props stay in season standings and are left out of the pot, because the commissioner's scale is per game. Buy-in is `playoff_pot_entries` for the current season, admin-only. The pot is $300 + $30 × paid members. Ties share a rank, same as the season. The pot leader is the best score among paid players, so an unpaid player can lead the board without taking the pot. Hidden-from-grid members stay on this board, same as season standings. New weeks created from the previous one are not playoff weeks.
 
 - **Per-game point values and admin pick type** (Dec 2): `games.point_value` (null = legacy) feeds `gamePointValue` everywhere points are computed or shown (grading, lock scoring, projection, WeekPicks, GameCard/grid/PDF badges; the money-game badge only shows for games without a value). `assignMoneyGames` skips games with a value and clears any stale flag on them. `PATCH /api/admin/games/:id` accepts `pointValue` (int 1-10 or null) and `pickType`. An explicit `pickType` always wins. If only the spread changes, the type is recomputed from the spread, except a game that is already ATS and has a point value keeps ATS (`pickTypeAfterSpreadChange`, also used by the ESPN line refresh in `server/schedule.ts` so a refresh can't flip hand-set ATS games back to SU). Changing a value or type after grading doesn't re-score by itself: the next grade run recomputes every final game, so it takes effect then.
 
