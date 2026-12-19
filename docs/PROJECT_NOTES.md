@@ -2,12 +2,12 @@
 
 Living notes so a new session (or person) can pick up where the last one left off. `CLAUDE.md` holds the rules; this file holds the state. Update it when something here changes.
 
-_Last updated: December 19, 2026 (Playoff side pot extra contributions)._
+_Last updated: December 19, 2026 (Playoff pot breakdown names extra contributors)._
 
 ## Status
 
 - All work through pull request #21 is merged into `main`. **Pushing to GitHub doesn't update the live site** — it changes only when the commissioner publishes through Perplexity Computer. Check with the commissioner what has been published before assuming something is live.
-- CI (`.github/workflows/ci.yml`) runs type check, 228 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
+- CI (`.github/workflows/ci.yml`) runs type check, 230 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
 
 ## Waiting on the commissioner
 
@@ -42,6 +42,8 @@ ESPN is blocked from the dev environment, so these were tested only with stubbed
 - **Playoff side pot** (Dec 16): `weeks.is_playoff` marks a week. The side pot sums `picks.points_earned` on those weeks for the current season only (the same points grading already stored from `games.point_value`). Upset picks and props stay in season standings and are left out of the pot, because the commissioner's scale is per game. Buy-in is `playoff_pot_entries` for the current season, admin-only. The pot is $300 + $30 × paid members. Ties share a rank, same as the season. The pot leader is the best score among paid players, so an unpaid player can lead the board without taking the pot. Hidden-from-grid members stay on this board, same as season standings. New weeks created from the previous one are not playoff weeks.
 
 - **Playoff pot extras** (Dec 19): `playoff_pot_entries.extra_amount` is whole extra dollars a member added on top of the $30 buy-in (default 0). The pot total is seed + buy-in × paid count + the sum of extras. Extra money still counts if the paid flag is later turned off, because it was contributed; eligibility to win the pot still requires `paid`. Admin edits extras on Members next to the playoff pot toggle. Playoff Standings shows the extras in the breakdown only when the extra total is above $0. Season standings are unchanged.
+
+- **Playoff pot extra names** (Dec 19): `GET /api/playoff/standings` returns `pot.extraContributors` for every current-season entry with `extra_amount > 0`, sorted highest amount first then alphabetically by name. `pot.extraTotal` is unchanged. The Playoff tab breakdown names each contributor (`+ $50 extra from Rob`; several extras list each person the same way). With no extras the line stays `$300 from the commissioner + N players × $30`. Names were already on the standings board; per-member extra amounts are now visible to logged-in members so the pot math can name who added them. Season standings are unchanged.
 
 - **Per-game point values and admin pick type** (Dec 2): `games.point_value` (null = legacy) feeds `gamePointValue` everywhere points are computed or shown (grading, lock scoring, projection, WeekPicks, GameCard/grid/PDF badges; the money-game badge only shows for games without a value). `assignMoneyGames` skips games with a value and clears any stale flag on them. `PATCH /api/admin/games/:id` accepts `pointValue` (int 1-10 or null) and `pickType`. An explicit `pickType` always wins. If only the spread changes, the type is recomputed from the spread, except a game that is already ATS and has a point value keeps ATS (`pickTypeAfterSpreadChange`, also used by the ESPN line refresh in `server/schedule.ts` so a refresh can't flip hand-set ATS games back to SU). Changing a value or type after grading doesn't re-score by itself: the next grade run recomputes every final game, so it takes effect then.
 
