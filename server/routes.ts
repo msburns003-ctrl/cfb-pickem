@@ -12,6 +12,7 @@ import {
   upsetPickPoints,
   computeStandings,
   loadWeekPickData,
+  selectCurrentStandingsWeek,
   computeSeasonStats,
   mapWithConcurrency,
   ATS_THRESHOLD,
@@ -544,13 +545,11 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         rowsWithChange = rows.map((r) => ({ ...r, previousRank: priorRankByUser.get(r.userId) ?? null }));
       }
 
-      // The week being played: picks locked but not fully graded. Its points
-      // already count in totals as games are graded, so show it too.
-      const now = Date.now();
-      const currentWeek =
-        weeks
-          .filter((w) => w.status === "locked" || (w.status === "open" && now >= new Date(w.pickDeadline).getTime()))
-          .sort((a, b) => b.weekNumber - a.weekNumber)[0] ?? null;
+      // The week being played: locked, past the pick deadline, or still open
+      // with graded points from early games. Those points already count in
+      // totals, so show the week too. An open week with no graded picks
+      // stays hidden until the deadline.
+      const currentWeek = selectCurrentStandingsWeek(weeks, weekData);
 
       return { rows: rowsWithChange, weeks: gradedWeeks, currentWeek, cristoBall };
     });

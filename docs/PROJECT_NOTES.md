@@ -2,12 +2,12 @@
 
 Living notes so a new session (or person) can pick up where the last one left off. `CLAUDE.md` holds the rules; this file holds the state. Update it when something here changes.
 
-_Last updated: December 16, 2026 (playoff side pot added)._
+_Last updated: December 19, 2026 (Season standings show a partially graded open week)._
 
 ## Status
 
 - All work through pull request #21 is merged into `main`. **Pushing to GitHub doesn't update the live site** — it changes only when the commissioner publishes through Perplexity Computer. Check with the commissioner what has been published before assuming something is live.
-- CI (`.github/workflows/ci.yml`) runs type check, 209 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
+- CI (`.github/workflows/ci.yml`) runs type check, 224 tests and the build on every pull request. GitHub doesn't block merges on it unless branch protection is turned on (repo Settings → Branches).
 
 ## Waiting on the commissioner
 
@@ -36,6 +36,8 @@ ESPN is blocked from the dev environment, so these were tested only with stubbed
 - **Scoring unranked games:** score checks now request every FBS game (`groups=80`). Confirm unranked slate games grade automatically.
 
 ## Decisions and trade-offs
+
+- **Season standings in-progress week** (Dec 19): `GET /api/standings` shows `currentWeek` for a locked week or an open week past `pickDeadline`, and now also for an open week before the deadline once it has any graded game, upset, or prop pick. Totals already included those points; the week column just attributes them. An open week with no graded picks before the deadline stays hidden. Rank-change arrows still use fully graded weeks only. Playoff standings are unchanged. Pick locking, money-game assignment and grading are unchanged.
 
 - **Playoff side pot** (Dec 16): `weeks.is_playoff` marks a week. The side pot sums `picks.points_earned` on those weeks for the current season only (the same points grading already stored from `games.point_value`). Upset picks and props stay in season standings and are left out of the pot, because the commissioner's scale is per game. Buy-in is `playoff_pot_entries` for the current season, admin-only. The pot is $300 + $30 × paid members. Ties share a rank, same as the season. The pot leader is the best score among paid players, so an unpaid player can lead the board without taking the pot. Hidden-from-grid members stay on this board, same as season standings. New weeks created from the previous one are not playoff weeks.
 
