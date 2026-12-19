@@ -61,14 +61,26 @@ export const fake = {
   getUserByToken: async (token: string) => db.users.find((u) => !!token && u.authToken === token),
   getUser: async (id: number) => db.users.find((u) => u.id === id),
   updateUser: async (id: number, fields: Partial<User>) => update(db.users, id, fields),
-  listPlayoffPotEntries: async (seasonYear: number) => db.playoffPot.filter((e) => e.seasonYear === seasonYear).map((e) => ({ ...e })),
+  listPlayoffPotEntries: async (seasonYear: number) =>
+    db.playoffPot.filter((e) => e.seasonYear === seasonYear).map((e) => ({ ...e, extraAmount: e.extraAmount ?? 0 })),
   setPlayoffPotPaid: async (userId: number, seasonYear: number, paid: boolean) => {
     const existing = db.playoffPot.find((e) => e.userId === userId && e.seasonYear === seasonYear);
     if (existing) {
       existing.paid = paid;
+      existing.extraAmount = existing.extraAmount ?? 0;
       return { ...existing };
     }
-    const created: PlayoffPotEntry = { id: nextId++, userId, seasonYear, paid };
+    const created: PlayoffPotEntry = { id: nextId++, userId, seasonYear, paid, extraAmount: 0 };
+    db.playoffPot.push(created);
+    return { ...created };
+  },
+  setPlayoffPotExtra: async (userId: number, seasonYear: number, extraAmount: number) => {
+    const existing = db.playoffPot.find((e) => e.userId === userId && e.seasonYear === seasonYear);
+    if (existing) {
+      existing.extraAmount = extraAmount;
+      return { ...existing };
+    }
+    const created: PlayoffPotEntry = { id: nextId++, userId, seasonYear, paid: false, extraAmount };
     db.playoffPot.push(created);
     return { ...created };
   },

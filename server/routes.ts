@@ -33,7 +33,7 @@ import { supabaseConnectionStatus } from "./supabase";
 import { clearLoginFailures, lockoutMessage, loginLocked, recordLoginFailure } from "./rate-limit";
 import { passwordResetEnabled, requestPasswordReset, verifyResetToken } from "./password-reset";
 import { computeHistory, type CurrentSeasonInput } from "@shared/history";
-import { computePlayoffStandings } from "@shared/playoff";
+import { computePlayoffStandings, playoffExtraAmount } from "@shared/playoff";
 import { z } from "zod";
 import { cached, invalidate, keys, prefixes, cacheStats } from "./cache";
 
@@ -567,13 +567,19 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         storage.listPlayoffPotEntries(seasonYear),
       ]);
       const paid = new Set(entries.filter((entry) => entry.paid).map((entry) => entry.userId));
+      const extraByUser = new Map(entries.map((entry) => [entry.userId, playoffExtraAmount(entry.extraAmount)]));
       const playoffWeeks = weeks.filter((week) => week.seasonYear === seasonYear && week.isPlayoff === true);
       const pickLists = await mapWithConcurrency(playoffWeeks, 6, (week) => storage.listPicksByWeek(week.id));
       // Same members as season standings, including anyone hidden from the
       // weekly grid. That flag only drops a row from the grid.
       return computePlayoffStandings({
         seasonYear,
-        players: users.map((user) => ({ userId: user.id, name: user.name, paid: paid.has(user.id) })),
+        players: users.map((user) => ({
+          userId: user.id,
+          name: user.name,
+          paid: paid.has(user.id),
+          extraAmount: extraByUser.get(user.id) ?? 0,
+        })),
         weeks: playoffWeeks.map((week, index) => ({
           seasonYear: week.seasonYear,
           isPlayoff: true,
@@ -1014,9 +1020,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const seasonYear = await getCurrentSeasonYear();
     const entries = await storage.listPlayoffPotEntries(seasonYear);
     const paid = new Set(entries.filter((entry) => entry.paid).map((entry) => entry.userId));
+    const extraByUser = new Map(entries.map((entry) => [entry.userId, playoffExtraAmount(entry.extraAmount)]));
     return {
       seasonYear,
-      members: members.map((member) => ({ ...member, playoffPotPaid: paid.has(member.id) })),
+      members: members.map((member) => ({
+        ...member,
+        playoffPotPaid: paid.has(member.id),
+        playoffPotExtra: extraByUser.get(member.id) ?? 0,
+      })),
     };
   }
 
@@ -1051,12 +1062,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       hiddenFromGrid: z.boolean().optional(),
       // This season's $30 playoff side pot. Not a column on users.
       playoffPotPaid: z.boolean().optional(),
+      // Extra dollars on top of the buy-in. Whole dollars, $0 or more.
+      playoffPotExtra: z.number().int().min(0).optional(),
     });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid fields" });
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return res.status(400).json({ message: "Invalid member" });
-    const { playoffPotPaid, ...userFields } = parsed.data;
+    const { playoffPotPaid, playoffPotExtra, ...userFields } = parsed.data;
     let updated = await storage.getUser(id);
     if (!updated) return res.status(404).json({ message: "Member not found" });
     if (Object.keys(userFields).length > 0) {
@@ -1064,8 +1077,16 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       if (!saved) return res.status(404).json({ message: "Member not found" });
       updated = saved;
     }
-    if (playoffPotPaid !== undefined) {
-      await storage.setPlayoffPotPaid(id, await getCurrentSeasonYear(), playoffPotPaid);
+    if (playoffPotPaid !== undefined || playoffPotExtra !== undefined) {
+      const seasonYear = await getCurrentSeasonYear();
+      if (playoffPotPaid !== undefined) {
+        await storage.setPlayoffPotPaid(id, seasonYear, playoffPotPaid);
+      }
+      if (playoffPotExtra !== undefined) {
+        await storage.setPlayoffPotExtra(id, seasonYear, playoffPotExtra);
+      }
+      // Playoff standings sit under the standings cache prefix.
+      invalidate(prefixes.standings);
     }
     const body = await withPlayoffPot([toPublicUser(updated)]);
     res.json({ member: body.members[0], seasonYear: body.seasonYear });

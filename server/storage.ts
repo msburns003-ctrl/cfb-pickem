@@ -25,6 +25,7 @@ import type {
   HistoricalResult,
   HistoricalWeeklyScore,
 } from "@shared/history";
+import { playoffExtraAmount } from "@shared/playoff";
 import supabase from "./supabase";
 
 // ---------- camelCase <-> snake_case mapping helpers ----------
@@ -91,6 +92,29 @@ function isMissingTable(error: any): boolean {
   return /relation .* does not exist|schema cache|could not find the table/i.test(text);
 }
 
+// A hand-run ALTER may not have been applied yet. Reads treat a missing
+// extra_amount as $0; writes that need the column answer 503.
+function isMissingColumn(error: any): boolean {
+  if (!error) return false;
+  if (error.code === "42703" || error.code === "PGRST204") return true;
+  const text = `${error.message ?? ""} ${error.details ?? ""}`;
+  return /column .* does not exist|could not find the .* column/i.test(text);
+}
+
+function playoffPotSetupError(kind: "table" | "extra"): Error {
+  const err = new Error(
+    kind === "extra"
+      ? "Playoff pot extras aren't set up yet. Run supabase_migration_playoff_extra.sql in the Supabase SQL editor."
+      : "Playoff pot isn't set up yet. Run supabase_migration_playoff.sql in the Supabase SQL editor.",
+  );
+  (err as Error & { status: number }).status = 503;
+  return err;
+}
+
+function normalizePlayoffPotEntry(entry: PlayoffPotEntry): PlayoffPotEntry {
+  return { ...entry, extraAmount: playoffExtraAmount(entry.extraAmount) };
+}
+
 export interface IStorage {
   // users
   getUser(id: number): Promise<User | undefined>;
@@ -111,6 +135,7 @@ export interface IStorage {
   // playoff side pot (empty when the table doesn't exist yet)
   listPlayoffPotEntries(seasonYear: number): Promise<PlayoffPotEntry[]>;
   setPlayoffPotPaid(userId: number, seasonYear: number, paid: boolean): Promise<PlayoffPotEntry>;
+  setPlayoffPotExtra(userId: number, seasonYear: number, extraAmount: number): Promise<PlayoffPotEntry>;
 
   // games
   listGamesByWeek(weekId: number): Promise<Game[]>;
@@ -245,7 +270,7 @@ export class DatabaseStorage implements IStorage {
     const { data, error } = await supabase.from("playoff_pot_entries").select("*").eq("season_year", seasonYear);
     if (isMissingTable(error)) return [];
     assertNoError(error, "listPlayoffPotEntries");
-    return rowsToCamel<PlayoffPotEntry>(data);
+    return rowsToCamel<PlayoffPotEntry>(data).map(normalizePlayoffPotEntry);
   }
   async setPlayoffPotPaid(userId: number, seasonYear: number, paid: boolean): Promise<PlayoffPotEntry> {
     const { data, error } = await supabase
@@ -253,13 +278,20 @@ export class DatabaseStorage implements IStorage {
       .upsert(objectToSnake({ userId, seasonYear, paid }), { onConflict: "season_year,user_id" })
       .select()
       .single();
-    if (isMissingTable(error)) {
-      const err = new Error("Playoff pot isn't set up yet. Run supabase_migration_playoff.sql in the Supabase SQL editor.");
-      (err as Error & { status: number }).status = 503;
-      throw err;
-    }
+    if (isMissingTable(error)) throw playoffPotSetupError("table");
     assertNoError(error, "setPlayoffPotPaid");
-    return rowToCamel<PlayoffPotEntry>(data)!;
+    return normalizePlayoffPotEntry(rowToCamel<PlayoffPotEntry>(data)!);
+  }
+  async setPlayoffPotExtra(userId: number, seasonYear: number, extraAmount: number): Promise<PlayoffPotEntry> {
+    const { data, error } = await supabase
+      .from("playoff_pot_entries")
+      .upsert(objectToSnake({ userId, seasonYear, extraAmount }), { onConflict: "season_year,user_id" })
+      .select()
+      .single();
+    if (isMissingTable(error)) throw playoffPotSetupError("table");
+    if (isMissingColumn(error)) throw playoffPotSetupError("extra");
+    assertNoError(error, "setPlayoffPotExtra");
+    return normalizePlayoffPotEntry(rowToCamel<PlayoffPotEntry>(data)!);
   }
   async deleteWeek(id: number): Promise<void> {
     // Cascade manually: picks reference games (not weeks directly), so resolve

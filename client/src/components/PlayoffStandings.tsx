@@ -57,6 +57,7 @@ export function PlayoffStandings() {
         </p>
         <p className="mt-1 text-sm text-muted-foreground" data-testid="text-playoff-pot-math">
           {money(data.pot.seed)} from the commissioner + {data.pot.paidCount} {data.pot.paidCount === 1 ? "player" : "players"} × {money(data.pot.buyIn)}
+          {(data.pot.extraTotal ?? 0) > 0 ? ` + ${money(data.pot.extraTotal)} extra` : ""}
         </p>
       </div>
 

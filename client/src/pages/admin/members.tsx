@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,65 @@ import { useToast } from "@/hooks/use-toast";
 import { Plus, KeyRound, Trash2, Pencil } from "lucide-react";
 import type { PublicUser } from "@shared/schema";
 
-type MemberRow = PublicUser & { playoffPotPaid?: boolean };
+type MemberRow = PublicUser & { playoffPotPaid?: boolean; playoffPotExtra?: number };
+
+function PlayoffExtraField({
+  memberId,
+  value,
+  disabled,
+  onSave,
+}: {
+  memberId: number;
+  value: number;
+  disabled: boolean;
+  onSave: (extra: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = () => {
+    const trimmed = draft.trim();
+    if (trimmed === "") {
+      setDraft(String(value));
+      return;
+    }
+    const next = Number(trimmed);
+    if (!Number.isInteger(next) || next < 0) {
+      setDraft(String(value));
+      return;
+    }
+    if (next !== value) onSave(next);
+  };
+
+  return (
+    <label
+      className="flex items-center gap-1.5"
+      title="Extra dollars this member added to the playoff pot on top of the $30 buy-in. Whole dollars, $0 or more."
+    >
+      <span className="text-xs text-muted-foreground whitespace-nowrap">Extra $</span>
+      <Input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        step={1}
+        value={draft}
+        disabled={disabled}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            (e.currentTarget as HTMLInputElement).blur();
+          }
+        }}
+        className="h-8 w-16 px-2 text-sm [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        data-testid={`input-playoff-extra-${memberId}`}
+      />
+    </label>
+  );
+}
 
 export default function AdminMembersPage() {
   const { toast } = useToast();
@@ -69,8 +127,19 @@ export default function AdminMembersPage() {
   // its PDF export) while leaving standings, login, and their historical
   // picks untouched.
   const potMutation = useMutation({
-    mutationFn: async ({ id, playoffPotPaid }: { id: number; playoffPotPaid: boolean }) => {
-      const res = await apiRequest("PATCH", `/api/admin/members/${id}`, { playoffPotPaid });
+    mutationFn: async ({
+      id,
+      playoffPotPaid,
+      playoffPotExtra,
+    }: {
+      id: number;
+      playoffPotPaid?: boolean;
+      playoffPotExtra?: number;
+    }) => {
+      const res = await apiRequest("PATCH", `/api/admin/members/${id}`, {
+        ...(playoffPotPaid !== undefined ? { playoffPotPaid } : {}),
+        ...(playoffPotExtra !== undefined ? { playoffPotExtra } : {}),
+      });
       return res.json();
     },
     onSuccess: () => {
@@ -138,7 +207,7 @@ export default function AdminMembersPage() {
 
       <div className="flex flex-col gap-2">
         {members.map((m) => (
-          <div key={m.id} className="flex flex-col gap-3 rounded-lg border border-card-border bg-card p-3 sm:flex-row sm:items-center sm:justify-between" data-testid={`row-member-${m.id}`}>
+          <div key={m.id} className="flex flex-col gap-3 rounded-lg border border-card-border bg-card p-3 sm:flex-row sm:items-start sm:justify-between" data-testid={`row-member-${m.id}`}>
             <div className="min-w-0">
               <p className="font-medium">
                 {m.name} {m.isAdmin && <Badge variant="outline" className="ml-1 text-[10px]">Admin</Badge>}
@@ -152,10 +221,15 @@ export default function AdminMembersPage() {
                     In the pot
                   </Badge>
                 )}
+                {(m.playoffPotExtra ?? 0) > 0 && (
+                  <Badge variant="secondary" className="ml-1 text-[10px]">
+                    +${m.playoffPotExtra} extra
+                  </Badge>
+                )}
               </p>
               <p className="text-xs text-muted-foreground">{m.email}</p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
               <div
                 className="flex items-center gap-1.5"
                 title="Paid the $30 playoff side pot for this season. Only an admin can change this."
@@ -168,6 +242,12 @@ export default function AdminMembersPage() {
                 />
                 <span className="text-xs text-muted-foreground whitespace-nowrap">Playoff pot</span>
               </div>
+              <PlayoffExtraField
+                memberId={m.id}
+                value={m.playoffPotExtra ?? 0}
+                disabled={potMutation.isPending}
+                onSave={(playoffPotExtra) => potMutation.mutate({ id: m.id, playoffPotExtra })}
+              />
               <div
                 className="flex items-center gap-1.5"
                 title="Excludes this member from the weekly picks grid and its PDF export. Standings and their login are unaffected."

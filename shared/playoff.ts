@@ -10,15 +10,22 @@
 export const PLAYOFF_POT_SEED = 300;
 export const PLAYOFF_POT_BUY_IN = 30;
 
-/** Commissioner seed plus $30 for each player who has paid in. */
-export function playoffPotTotal(paidCount: number): number {
-  return PLAYOFF_POT_SEED + PLAYOFF_POT_BUY_IN * paidCount;
+/** Whole dollars of extra pot money. Missing, negative, or fractional values count as $0. */
+export function playoffExtraAmount(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+/** Commissioner seed plus $30 for each paid player, plus any extra contributions. */
+export function playoffPotTotal(paidCount: number, extraTotal = 0): number {
+  return PLAYOFF_POT_SEED + PLAYOFF_POT_BUY_IN * paidCount + playoffExtraAmount(extraTotal);
 }
 
 export interface PlayoffStandingPlayer {
   userId: number;
   name: string;
   paid: boolean;
+  /** Extra dollars this member added on top of the $30 buy-in. Missing is $0. */
+  extraAmount?: number | null;
 }
 
 export interface PlayoffStandingPick {
@@ -51,6 +58,7 @@ export interface PlayoffStandings {
     seed: number;
     buyIn: number;
     paidCount: number;
+    extraTotal: number;
     total: number;
   };
   rows: PlayoffStandingRow[];
@@ -114,13 +122,15 @@ export function computePlayoffStandings(input: {
   }
 
   const paidCount = paidRows.length;
+  const extraTotal = input.players.reduce((sum, player) => sum + playoffExtraAmount(player.extraAmount), 0);
   return {
     seasonYear: input.seasonYear,
     pot: {
       seed: PLAYOFF_POT_SEED,
       buyIn: PLAYOFF_POT_BUY_IN,
       paidCount,
-      total: playoffPotTotal(paidCount),
+      extraTotal,
+      total: playoffPotTotal(paidCount, extraTotal),
     },
     rows,
   };
