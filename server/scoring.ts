@@ -459,6 +459,43 @@ export interface WeekPickData {
   propPicks: PropPick[];
 }
 
+/**
+ * True when this week has at least one graded game pick, upset pick, or prop
+ * pick. `pointsEarned` can be 0 or negative, so it is tested with `!= null`.
+ * Ungraded upset picks store `pointsEarned` 0, so they are detected by result.
+ */
+export function weekHasGradedPicks(data: WeekPickData | undefined): boolean {
+  if (!data) return false;
+  if (data.picks.some((p) => p.pointsEarned != null)) return true;
+  if (data.propPicks.some((p) => p.pointsEarned != null)) return true;
+  if (data.upsets.some((u) => u.result !== "pending")) return true;
+  return false;
+}
+
+/**
+ * The week Season standings should show as in progress: locked, open past
+ * the pick deadline, or still open before the deadline once any pick in it
+ * has been graded (early games can finish while later games are still open).
+ * Graded and setup weeks are never current. If more than one week qualifies,
+ * the latest week number wins.
+ */
+export function selectCurrentStandingsWeek(
+  weeks: readonly Week[],
+  weekData: Map<number, WeekPickData>,
+  now = Date.now(),
+): Week | null {
+  return (
+    weeks
+      .filter((w) => {
+        if (w.status === "locked") return true;
+        if (w.status !== "open") return false;
+        if (now >= new Date(w.pickDeadline).getTime()) return true;
+        return weekHasGradedPicks(weekData.get(w.id));
+      })
+      .sort((a, b) => b.weekNumber - a.weekNumber)[0] ?? null
+  );
+}
+
 /** Loads every week's picks, upset picks and prop picks, a few weeks at a time. */
 export async function loadWeekPickData(weekIds: readonly number[]): Promise<Map<number, WeekPickData>> {
   const rows = await mapWithConcurrency(weekIds, 6, async (weekId) => {

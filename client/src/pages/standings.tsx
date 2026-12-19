@@ -59,7 +59,8 @@ function RankChangeIndicator({ rank, previousRank }: { rank: number; previousRan
 interface StandingsResponse {
   rows: StandingsRow[];
   weeks: Week[];
-  // Picks locked but not fully graded yet; its points so far are in totals.
+  // The in-progress week: locked, past the pick deadline, or still open with
+  // graded points from early games. Its points so far are already in totals.
   currentWeek: Week | null;
   // How many Cristo-Ball questions have actual results entered so far.
   // Present once the admin starts entering actuals.
