@@ -4,7 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { DollarSign, Trophy } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
-import type { PlayoffStandings as PlayoffStandingsData } from "@shared/playoff";
+import { playoffPotMathLine, type PlayoffStandings as PlayoffStandingsData } from "@shared/playoff";
 
 const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 
@@ -56,8 +56,7 @@ export function PlayoffStandings() {
           {money(data.pot.total)}
         </p>
         <p className="mt-1 text-sm text-muted-foreground" data-testid="text-playoff-pot-math">
-          {money(data.pot.seed)} from the commissioner + {data.pot.paidCount} {data.pot.paidCount === 1 ? "player" : "players"} × {money(data.pot.buyIn)}
-          {(data.pot.extraTotal ?? 0) > 0 ? ` + ${money(data.pot.extraTotal)} extra` : ""}
+          {playoffPotMathLine(data.pot)}
         </p>
       </div>
 

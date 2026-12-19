@@ -52,6 +52,13 @@ export interface PlayoffStandingRow {
   potLeader: boolean;
 }
 
+/** A member whose `extraAmount` is above $0. Sorted highest amount first, then name. */
+export interface PlayoffExtraContributor {
+  userId: number;
+  name: string;
+  extraAmount: number;
+}
+
 export interface PlayoffStandings {
   seasonYear: number;
   pot: {
@@ -59,9 +66,37 @@ export interface PlayoffStandings {
     buyIn: number;
     paidCount: number;
     extraTotal: number;
+    extraContributors: PlayoffExtraContributor[];
     total: number;
   };
   rows: PlayoffStandingRow[];
+}
+
+const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+
+/** Members with extra pot dollars, highest amount first, then alphabetically by name. */
+export function playoffExtraContributors(players: PlayoffStandingPlayer[]): PlayoffExtraContributor[] {
+  return players
+    .map((player) => ({
+      userId: player.userId,
+      name: player.name,
+      extraAmount: playoffExtraAmount(player.extraAmount),
+    }))
+    .filter((player) => player.extraAmount > 0)
+    .sort((a, b) => b.extraAmount - a.extraAmount || a.name.localeCompare(b.name) || a.userId - b.userId);
+}
+
+/**
+ * Pot breakdown line. No extras stays `$300 from the commissioner + N players × $30`.
+ * Each extra is named: `+ $50 extra from Rob`. Several extras list each person.
+ */
+export function playoffPotMathLine(pot: PlayoffStandings["pot"]): string {
+  const paid = `${money(pot.seed)} from the commissioner + ${pot.paidCount} ${pot.paidCount === 1 ? "player" : "players"} × ${money(pot.buyIn)}`;
+  const extras = pot.extraContributors ?? [];
+  if (extras.length === 0) {
+    return (pot.extraTotal ?? 0) > 0 ? `${paid} + ${money(pot.extraTotal)} extra` : paid;
+  }
+  return paid + extras.map((contributor) => ` + ${money(contributor.extraAmount)} extra from ${contributor.name}`).join("");
 }
 
 /**
@@ -122,7 +157,8 @@ export function computePlayoffStandings(input: {
   }
 
   const paidCount = paidRows.length;
-  const extraTotal = input.players.reduce((sum, player) => sum + playoffExtraAmount(player.extraAmount), 0);
+  const extraContributors = playoffExtraContributors(input.players);
+  const extraTotal = extraContributors.reduce((sum, contributor) => sum + contributor.extraAmount, 0);
   return {
     seasonYear: input.seasonYear,
     pot: {
@@ -130,6 +166,7 @@ export function computePlayoffStandings(input: {
       buyIn: PLAYOFF_POT_BUY_IN,
       paidCount,
       extraTotal,
+      extraContributors,
       total: playoffPotTotal(paidCount, extraTotal),
     },
     rows,

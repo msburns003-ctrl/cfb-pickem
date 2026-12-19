@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db, fake, game, pick, prop, propPick, resetDb, user, week } from "./fake-storage";
-import { PLAYOFF_POT_BUY_IN, PLAYOFF_POT_SEED, computePlayoffStandings, playoffExtraAmount, playoffPotTotal } from "@shared/playoff";
+import { PLAYOFF_POT_BUY_IN, PLAYOFF_POT_SEED, computePlayoffStandings, playoffExtraAmount, playoffExtraContributors, playoffPotMathLine, playoffPotTotal } from "@shared/playoff";
 
 vi.mock("../server/storage", () => ({ storage: fake }));
 const { registerRoutes } = await import("../server/routes");
@@ -93,7 +93,7 @@ describe("playoff points", () => {
       { name: "Cy", playoffPoints: 6, correctPicks: 2, rank: 1, paid: true, potLeader: true },
       { name: "Bob", playoffPoints: 3, correctPicks: 1, rank: 3, paid: false, potLeader: false },
     ]);
-    expect(result.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 2, extraTotal: 0, total: 360 });
+    expect(result.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 2, extraTotal: 0, extraContributors: [], total: 360 });
   });
 
   it("gives the pot to the best paid score when an unpaid player has more points", () => {
@@ -124,7 +124,7 @@ describe("playoff points", () => {
       players: players.map((player) => ({ ...player, paid: false })),
       weeks: [{ seasonYear: 2026, isPlayoff: true, picks: [{ userId: 1, pointsEarned: 5, isCorrect: true }] }],
     });
-    expect(result.pot).toMatchObject({ paidCount: 0, extraTotal: 0, total: 300 });
+    expect(result.pot).toMatchObject({ paidCount: 0, extraTotal: 0, extraContributors: [], total: 300 });
     expect(result.rows.every((row) => !row.potLeader)).toBe(true);
     expect(result.rows[0]).toMatchObject({ name: "Ann", rank: 1, playoffPoints: 5 });
   });
@@ -139,7 +139,17 @@ describe("playoff points", () => {
       ],
       weeks: [],
     });
-    expect(result.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 2, extraTotal: 70, total: 430 });
+    expect(result.pot).toEqual({
+      seed: 300,
+      buyIn: 30,
+      paidCount: 2,
+      extraTotal: 70,
+      extraContributors: [
+        { userId: 1, name: "Ann", extraAmount: 50 },
+        { userId: 3, name: "Cy", extraAmount: 20 },
+      ],
+      total: 430,
+    });
     expect(result.rows.find((row) => row.name === "Ann")).toMatchObject({ paid: true, potLeader: true });
     expect(result.rows.find((row) => row.name === "Bob")).toMatchObject({ paid: false, potLeader: false });
   });
@@ -154,7 +164,66 @@ describe("playoff points", () => {
       ],
       weeks: [],
     });
-    expect(result.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 3, extraTotal: 0, total: 390 });
+    expect(result.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 3, extraTotal: 0, extraContributors: [], total: 390 });
+  });
+
+  it("lists extra contributors with no extras, one extra, and several extras", () => {
+    const none = computePlayoffStandings({
+      seasonYear: 2026,
+      players: [
+        { userId: 1, name: "Ann", paid: true },
+        { userId: 2, name: "Bob", paid: true, extraAmount: 0 },
+      ],
+      weeks: [],
+    });
+    expect(none.pot.extraContributors).toEqual([]);
+    expect(none.pot.extraTotal).toBe(0);
+    expect(playoffPotMathLine(none.pot)).toBe("$300 from the commissioner + 2 players × $30");
+
+    const one = computePlayoffStandings({
+      seasonYear: 2026,
+      players: [
+        { userId: 1, name: "Ann", paid: true },
+        { userId: 2, name: "Rob", paid: true, extraAmount: 50 },
+        { userId: 3, name: "Cy", paid: false },
+      ],
+      weeks: [],
+    });
+    expect(one.pot.extraTotal).toBe(50);
+    expect(one.pot.extraContributors).toEqual([{ userId: 2, name: "Rob", extraAmount: 50 }]);
+    expect(playoffPotMathLine(one.pot)).toBe("$300 from the commissioner + 2 players × $30 + $50 extra from Rob");
+
+    const many = computePlayoffStandings({
+      seasonYear: 2026,
+      players: [
+        { userId: 1, name: "Haines", paid: true, extraAmount: 25 },
+        { userId: 2, name: "Rob", paid: true, extraAmount: 50 },
+        { userId: 3, name: "Ada", paid: false, extraAmount: 25 },
+        { userId: 4, name: "Ann", paid: true, extraAmount: 0 },
+      ],
+      weeks: [],
+    });
+    expect(many.pot.extraTotal).toBe(100);
+    expect(many.pot.extraContributors).toEqual([
+      { userId: 2, name: "Rob", extraAmount: 50 },
+      { userId: 3, name: "Ada", extraAmount: 25 },
+      { userId: 1, name: "Haines", extraAmount: 25 },
+    ]);
+    expect(playoffPotMathLine(many.pot)).toBe(
+      "$300 from the commissioner + 3 players × $30 + $50 extra from Rob + $25 extra from Ada + $25 extra from Haines",
+    );
+  });
+
+  it("sorts extra contributors by amount, then name, and skips $0 extras", () => {
+    expect(playoffExtraContributors([
+      { userId: 1, name: "Zoe", paid: true, extraAmount: 10 },
+      { userId: 2, name: "Ann", paid: false, extraAmount: 10 },
+      { userId: 3, name: "Bob", paid: true, extraAmount: 0 },
+      { userId: 4, name: "Cy", paid: true },
+    ])).toEqual([
+      { userId: 2, name: "Ann", extraAmount: 10 },
+      { userId: 1, name: "Zoe", extraAmount: 10 },
+    ]);
   });
 });
 
@@ -235,7 +304,7 @@ describe("playoff endpoints", () => {
     const body = await res.json();
     expect(JSON.stringify(body)).not.toContain("passwordHash");
     // Last season's buy-in does not count. Upset and prop points do not count.
-    expect(body.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 0, extraTotal: 0, total: 300 });
+    expect(body.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 0, extraTotal: 0, extraContributors: [], total: 300 });
     expect(body.seasonYear).toBe(2026);
     expect(body.rows).toEqual([
       { userId: 3, name: "Ada", playoffPoints: 2, correctPicks: 1, paid: false, rank: 1, potLeader: false },
@@ -273,7 +342,7 @@ describe("playoff endpoints", () => {
     expect((await renamed.json()).member).toMatchObject({ name: "Robert", playoffPotPaid: true });
 
     const board = await (await send("GET", "/api/playoff/standings", ann)).json();
-    expect(board.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 1, extraTotal: 0, total: 330 });
+    expect(board.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 1, extraTotal: 0, extraContributors: [], total: 330 });
     expect(board.rows.find((row: { name: string }) => row.name === "Robert")).toMatchObject({
       paid: true,
       potLeader: true,
@@ -286,7 +355,7 @@ describe("playoff endpoints", () => {
     expect(cleared.status).toBe(200);
     expect((await cleared.json()).member.playoffPotPaid).toBe(false);
     const after = await (await send("GET", "/api/playoff/standings", ann)).json();
-    expect(after.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 0, extraTotal: 0, total: 300 });
+    expect(after.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 0, extraTotal: 0, extraContributors: [], total: 300 });
     expect(after.rows.every((row: { paid: boolean; potLeader: boolean }) => !row.paid && !row.potLeader)).toBe(true);
 
     const weekOff = await send("PATCH", "/api/admin/weeks/2", admin, { isPlayoff: false });
@@ -328,20 +397,61 @@ describe("playoff endpoints", () => {
     expect((await extra.json()).member).toMatchObject({ id: 2, playoffPotPaid: true, playoffPotExtra: 50 });
 
     const board = await (await send("GET", "/api/playoff/standings", ann)).json();
-    expect(board.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 1, extraTotal: 50, total: 380 });
+    expect(board.pot).toEqual({
+      seed: 300,
+      buyIn: 30,
+      paidCount: 1,
+      extraTotal: 50,
+      extraContributors: [{ userId: 2, name: "Bob", extraAmount: 50 }],
+      total: 380,
+    });
     expect(board.rows.find((row: { userId: number }) => row.userId === 2)).toMatchObject({ paid: true, potLeader: true });
 
     const unpaidKeepExtra = await send("PATCH", "/api/admin/members/2", admin, { playoffPotPaid: false });
     expect(unpaidKeepExtra.status).toBe(200);
     expect((await unpaidKeepExtra.json()).member).toMatchObject({ playoffPotPaid: false, playoffPotExtra: 50 });
     const afterUnpaid = await (await send("GET", "/api/playoff/standings", ann)).json();
-    expect(afterUnpaid.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 0, extraTotal: 50, total: 350 });
+    expect(afterUnpaid.pot).toEqual({
+      seed: 300,
+      buyIn: 30,
+      paidCount: 0,
+      extraTotal: 50,
+      extraContributors: [{ userId: 2, name: "Bob", extraAmount: 50 }],
+      total: 350,
+    });
+
+    const secondExtra = await send("PATCH", "/api/admin/members/1", admin, { playoffPotExtra: 25 });
+    expect(secondExtra.status).toBe(200);
+    const many = await (await send("GET", "/api/playoff/standings", ann)).json();
+    expect(many.pot).toEqual({
+      seed: 300,
+      buyIn: 30,
+      paidCount: 0,
+      extraTotal: 75,
+      extraContributors: [
+        { userId: 2, name: "Bob", extraAmount: 50 },
+        { userId: 1, name: "Ann", extraAmount: 25 },
+      ],
+      total: 375,
+    });
 
     const cleared = await send("PATCH", "/api/admin/members/2", admin, { playoffPotExtra: 0 });
     expect(cleared.status).toBe(200);
     expect((await cleared.json()).member.playoffPotExtra).toBe(0);
     const afterClear = await (await send("GET", "/api/playoff/standings", ann)).json();
-    expect(afterClear.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 0, extraTotal: 0, total: 300 });
+    expect(afterClear.pot).toEqual({
+      seed: 300,
+      buyIn: 30,
+      paidCount: 0,
+      extraTotal: 25,
+      extraContributors: [{ userId: 1, name: "Ann", extraAmount: 25 }],
+      total: 325,
+    });
+
+    const clearedAnn = await send("PATCH", "/api/admin/members/1", admin, { playoffPotExtra: 0 });
+    expect(clearedAnn.status).toBe(200);
+    const afterBothClear = await (await send("GET", "/api/playoff/standings", ann)).json();
+    expect(afterBothClear.pot).toEqual({ seed: 300, buyIn: 30, paidCount: 0, extraTotal: 0, extraContributors: [], total: 300 });
 
     const season = await computeStandings();
     expect(season.find((row) => row.userId === 2)!.totalPoints).toBe(2 + 3 + 1);
