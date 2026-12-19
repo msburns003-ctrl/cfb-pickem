@@ -81,6 +81,8 @@ script/seed-week14-props.sql  Week 14 prop lines (hand-run, not run by the app)
 supabase_migration_point_value.sql  standalone, idempotent migration for games.point_value
 script/seed-week14-games.sql  Week 14 game setup: ATS, point values, week settings (hand-run)
 supabase_migration_history.sql  standalone, idempotent migration for the five historical_* / player_aliases tables (run by hand before publishing)
+supabase_migration_playoff.sql  standalone, idempotent migration for playoff weeks and the side pot
+supabase_migration_playoff_extra.sql  standalone, idempotent migration for playoff_pot_entries.extra_amount
 script/seed-history.sql  2014-2025 history data (hand-run in the Supabase SQL editor; the app never runs it)
 supabase_rls_lockdown.sql  enable RLS and revoke anon access; run by hand only after the secret key is deployed
 add_members.py          bulk member add (prompts for admin credentials)

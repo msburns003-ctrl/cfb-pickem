@@ -7,7 +7,9 @@
 --                              Grading and season standings are unchanged.
 --   playoff_pot_entries        one row per member per season. `paid` is the
 --                              $30 buy-in. No row means not in the pot.
---                              The pot is $300 plus $30 times paid members.
+--                              `extra_amount` is extra dollars on top of that
+--                              buy-in (default 0). The pot is $300 plus $30
+--                              times paid members plus those extras.
 --
 -- Existing rows are unaffected: the new column is defaulted, and nothing
 -- reads the new table until this code is published.
@@ -27,8 +29,27 @@ create table if not exists playoff_pot_entries (
   user_id integer not null references users(id) on delete cascade,
   season_year integer not null,
   paid boolean not null default false,
+  extra_amount integer not null default 0,
   unique (season_year, user_id)
 );
+
+-- Existing databases already have the table from an earlier run of this
+-- file. Adding the column here is a no-op once it exists. The standalone
+-- supabase_migration_playoff_extra.sql does the same ALTER for a database
+-- that already ran the original playoff migration.
+alter table playoff_pot_entries add column if not exists extra_amount integer not null default 0;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'playoff_pot_entries_extra_amount_check'
+      and conrelid = 'public.playoff_pot_entries'::regclass
+  ) then
+    alter table playoff_pot_entries
+      add constraint playoff_pot_entries_extra_amount_check check (extra_amount >= 0);
+  end if;
+end $$;
 
 -- The unique constraint leads with season_year, which is how the standings
 -- query reads the table. The user_id index covers the foreign key (deletes

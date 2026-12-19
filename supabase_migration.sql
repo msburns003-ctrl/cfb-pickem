@@ -165,13 +165,30 @@ create table if not exists cristo_ball_results (
 
 -- Playoff side pot buy-in, one row per member per season. See
 -- supabase_migration_playoff.sql (standalone, same SQL, plus the lockdown).
+-- extra_amount is extra dollars on top of the $30 buy-in; see
+-- supabase_migration_playoff_extra.sql.
 create table if not exists playoff_pot_entries (
   id serial primary key,
   user_id integer not null references users(id) on delete cascade,
   season_year integer not null,
   paid boolean not null default false,
+  extra_amount integer not null default 0,
   unique (season_year, user_id)
 );
+
+alter table playoff_pot_entries add column if not exists extra_amount integer not null default 0;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'playoff_pot_entries_extra_amount_check'
+      and conrelid = 'public.playoff_pot_entries'::regclass
+  ) then
+    alter table playoff_pot_entries
+      add constraint playoff_pot_entries_extra_amount_check check (extra_amount >= 0);
+  end if;
+end $$;
 
 create index if not exists playoff_pot_entries_user_id_idx on playoff_pot_entries (user_id);
 

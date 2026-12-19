@@ -80,6 +80,8 @@ export interface PlayoffPotEntry {
   userId: number;
   seasonYear: number;
   paid: boolean;
+  /** Extra dollars added on top of the $30 buy-in. Default 0. */
+  extraAmount: number;
 }
 
 // ---------- Games ----------
